@@ -1,88 +1,90 @@
 # Hostdeck
 
-Ứng dụng desktop quản lý VPS Linux trên Windows. Chạy cục bộ 100%, không cần cài agent lên server, không đồng bộ cloud.
+**English** | [Tiếng Việt](README.vi.md)
+
+Desktop Linux VPS manager for Windows. Runs locally with no cloud sync and no required server agent.
 
 ![Hostdeck Overview](docs/screenshots/01-dashboard-dark.png)
 
 <details>
-<summary>Giao diện chế độ Sáng (Clean Light)</summary>
+<summary>Light mode preview</summary>
 
 ![Hostdeck Light Mode](docs/screenshots/02-dashboard-light.png)
 
 </details>
 
-## Tải về & Yêu cầu
+## Download & Requirements
 
-- **Hệ điều hành**: Windows 10 / 11 (64-bit, có sẵn Microsoft Edge WebView2).
-- **Cài đặt**: Tải file portable `hostdeck.exe` (~13 MB) tại mục [Releases](https://github.com/ttkienn/hostdeck/releases) và chạy trực tiếp.
-- **VPS hỗ trợ**: Linux (Ubuntu, Debian, CentOS, Rocky, AlmaLinux, Alpine...) kết nối qua SSH (Password, Private Key, Ed25519 hoặc ProxyJump/Bastion).
-- **Ngôn ngữ & Giao diện**: Tiếng Việt / English, chế độ Tối / Sáng, nút che toàn bộ IP trên UI khi chụp màn hình.
+- **OS**: Windows 10 / 11 (64-bit, Microsoft Edge WebView2 included).
+- **Install**: Download the portable `hostdeck.exe` (~13 MB) from [Releases](https://github.com/ttkienn/hostdeck/releases) and run it directly.
+- **Supported VPS**: Any Linux server (Ubuntu, Debian, CentOS, Rocky, AlmaLinux, Alpine, etc.) accessible over SSH (Password, Private Key, Ed25519, or ProxyJump/Bastion).
+- **UI**: English / Vietnamese, Dark / Light theme, one-click Hide IP toggle for screenshots.
 
-## Sơ đồ hoạt động
+## How It Works
 
-![Sơ đồ hoạt động Hostdeck](docs/architecture.png)
+![How Hostdeck Works](docs/architecture.en.png)
 
-## Tính năng
+## Features
 
-### Giám sát tài nguyên & SSH Terminal
-- Đọc trực tiếp qua SSH (không cần cài agent): CPU tổng & từng core, RAM/Cache/Swap, ổ đĩa, lưu lượng mạng RX/TX, top tiến trình, lưu lịch sử ngay trên máy (15m / 1h / 6h / 24h).
-- Terminal SSH nhiều tab, chia đôi ngang/dọc, tìm kiếm, lưu lệnh mẫu (Snippets) và gửi lệnh đồng loạt tới nhiều VPS (Broadcast / Batch Ops).
-- Nhập VPS nhanh từ file `~/.ssh/config` trên máy hoặc dán trực tiếp lệnh `ssh -i ~/.ssh/key root@host -p 2222`.
-- Tìm và chuyển nhanh server/chức năng bằng `Ctrl+K`. Có tùy chọn thu gọn xuống **System Tray** khi bấm X để giữ nguyên SSH Tunnel và MCP Server chạy nền.
+### Monitoring & SSH Terminal
+- Agentless SSH metrics: total & per-core CPU, RAM/Cache/Swap, disk usage, network RX/TX, top processes, and local history charts (15m / 1h / 6h / 24h).
+- Multi-tab SSH terminal with horizontal/vertical split, search, saved command snippets, and multi-VPS broadcast / batch execution.
+- Quick server import from local `~/.ssh/config` or by pasting a full `ssh -i ~/.ssh/key root@host -p 2222` command.
+- Quick search (`Ctrl+K`) and optional **System Tray** mode on close to keep SSH Tunnels and the MCP server running in the background.
 
-### SFTP 2 khung, Sửa tệp trực tiếp & Time Machine
-- Duyệt song song thư mục máy Windows và VPS, kéo thả file hoặc cả thư mục từ Explorer để tải lên, tải xuống, đổi quyền `chmod`, bật/tắt file ẩn.
-- Bấm thẳng vào file cấu hình để sửa trực tiếp ngay trong app.
-- Tự động chụp snapshot bản cũ trước mỗi lần lưu để xem diff và khôi phục 1 bấm khi sửa lỗi.
+### Dual-Pane SFTP, Inline Editor & Time Machine
+- Side-by-side Windows and VPS file browsers, drag-and-drop file/folder uploads from Explorer, downloads, `chmod`, and hidden file toggle.
+- Click config files to edit them directly inside the app.
+- Automatically snapshots the previous version before every save so you can diff and roll back in one click.
 
 ![SFTP File Manager](docs/screenshots/03-sftp-files.png)
 
 ### Docker & Docker Compose
-- Quản lý Containers (Start, Stop, Restart, Remove, CPU/RAM), Images (Pull, Remove, Prune), Volumes, Networks và Compose Stacks.
-- Xem log trực tiếp, lọc log, chạy lệnh `exec` hoặc mở shell tương tác ngay trong tab Terminal.
+- Manage containers (start, stop, restart, remove, CPU/RAM stats), images (pull, remove, prune), volumes, networks, and Compose stacks.
+- Live log viewer with filter, inline `exec`, and interactive container shell in a terminal tab.
 
 ![Docker Manager](docs/screenshots/04-docker.png)
 
 ### Cloudflare Tunnel & Nginx
-- **Cloudflare Tunnel**: Tự nhận diện `cloudflared` (chế độ Token trên Zero Trust Dashboard, file `config.yml` cục bộ hoặc container Docker), hiển thị trạng thái kết nối Edge POP, danh sách Ingress Routes, sửa route, đổi token và đọc log service.
-- **Nginx & SSL**: Tạo/bật/tắt site reverse proxy (kiểm tra `nginx -t` trước khi reload, tự hoàn tác nếu sai cú pháp) và cấp/gia hạn chứng chỉ Let's Encrypt qua Certbot.
+- **Cloudflare Tunnel**: Detects `cloudflared` (Zero Trust Dashboard token mode, local `config.yml`, or Docker container), shows active Edge POPs, ingress routes, token updates, and live logs.
+- **Nginx & SSL**: Create, toggle, and delete reverse proxy sites (`nginx -t` validated before reload with rollback on failure) and manage Let's Encrypt certificates via Certbot.
 
 ![Cloudflare Tunnel](docs/screenshots/05-cloudflare-tunnel.png)
 
 ### PM2 & Systemd Services
-- **PM2**: Liệt kê tiến trình Node.js/Next.js (trạng thái, cluster/fork, CPU, RAM, uptime, số lần restart), hỗ trợ `reload`, `restart`, `stop`, `start`, xem log và `flush`.
-- **Systemd & Logs**: Quản lý unit systemd, xem file cấu hình (`systemctl cat`), đọc và lọc `journalctl` theo mức độ và từ khóa.
+- **PM2**: Lists Node.js / Next.js apps (status, cluster/fork mode, CPU, RAM, uptime, restarts) with `reload`, `restart`, `stop`, `start`, logs, and `flush`.
+- **Systemd & Logs**: Control Linux services, view unit files (`systemctl cat`), and query/filter `journalctl` logs.
 
 ![PM2 Manager](docs/screenshots/07-pm2.png)
 
-### Cổng mở & SSH Local Port Forwarding
-- Quét cổng TCP/UDP (`ss -tulpn`), phân biệt cổng mở ra `0.0.0.0` (Public) và `127.0.0.1` (Localhost), đối chiếu trực tiếp với UFW.
-- Mở SSH Local Port Forward 1 bấm cho **MySQL** (`127.0.0.1:3307 -> 3306`), **PostgreSQL** (`5433 -> 5432`), **Redis** (`6380 -> 6379`), **MongoDB** (`27018 -> 27017`) hoặc cổng tùy chọn để kết nối bằng DBeaver / TablePlus mà không cần mở cổng DB ra ngoài.
+### Open Ports & SSH Local Port Forwarding
+- Scans listening TCP/UDP sockets (`ss -tulpn`), flags public `0.0.0.0` vs local `127.0.0.1` bindings, and checks UFW rule status.
+- One-click SSH local port forwarding presets for **MySQL** (`127.0.0.1:3307 -> 3306`), **PostgreSQL** (`5433 -> 5432`), **Redis** (`6380 -> 6379`), **MongoDB** (`27018 -> 27017`), or custom ports for DBeaver / TablePlus without exposing database ports publicly.
 
 ![SSH Local Port Forwarding](docs/screenshots/08-ssh-tunnel.png)
 
-### Tường lửa UFW & Fail2ban
-- Quản lý luật UFW (Allow / Deny / Limit), tự động hoàn tác sau **60 giây** nếu không bấm xác nhận (tránh khóa nhầm cổng SSH).
-- Xem trạng thái jail Fail2ban, chặn hoặc gỡ IP trực tiếp, kèm chấm điểm cấu hình bảo mật SSH/UFW.
+### UFW Firewall & Fail2ban
+- Manage UFW rules (Allow / Deny / Limit) with a **60-second auto-rollback** timer if unconfirmed to avoid locking yourself out of SSH.
+- Inspect Fail2ban jails, ban or unban IPs directly, and run basic SSH/firewall security checks.
 
 ![UFW Firewall and Fail2ban](docs/screenshots/06-firewall.png)
 
-### Cron, Gói cập nhật, Sao lưu & Playbooks
-- Tạo/sửa/chạy thử `crontab`, kiểm tra bản vá `apt`/`dnf`/`yum`/`apk`, phân tích dung lượng thư mục (`du`), đổi hostname/timezone, tạo swapfile.
-- Tạo job sao lưu thư mục (`tar.gz`) hoặc DB (PostgreSQL, MySQL, MongoDB, hỗ trợ DB trong Docker), đẩy qua `rclone` và khôi phục trực tiếp.
-- Chạy nhanh các công thức hay dùng (dọn rác journal/apt/docker, tạo Swap 2 GB, quét top 15 thư mục nặng, cài Docker, `cloudflared`, PM2).
+### Cron, Packages, Backups & Playbooks
+- Edit and test `crontab` entries, check `apt`/`dnf`/`yum`/`apk` updates, drill down disk usage (`du`), set hostname/timezone, and create swapfiles.
+- Configure directory (`tar.gz`) or database backups (PostgreSQL, MySQL, MongoDB, including Docker containers) with optional `rclone` sync and restore.
+- Built-in one-click playbooks for common setup tasks (disk cleanup, 2 GB swapfile, top 15 largest directories, install Docker, `cloudflared`, or PM2).
 
 ![Playbooks](docs/screenshots/10-playbooks.png)
 
 ---
 
-## Kết nối MCP Server (Cursor / Antigravity / Claude)
+## Local MCP Server (Cursor / Antigravity / Claude)
 
-Hostdeck tích hợp sẵn MCP Server cục bộ (mặc định cổng `39281`), xác thực bằng `Bearer Token` lưu cố định trong két mã hóa.
+Hostdeck includes a local MCP server (default port `39281`), protected by a persistent `Bearer Token` stored in your encrypted vault.
 
 ![Local MCP Server](docs/screenshots/09-mcp-server.png)
 
-### Cấu hình Client
+### Client Config
 
 **Antigravity (`mcp_config.json`) / Cursor (`.cursor/mcp.json`)**:
 ```json
@@ -91,7 +93,7 @@ Hostdeck tích hợp sẵn MCP Server cục bộ (mặc định cổng `39281`),
     "hostdeck": {
       "url": "http://127.0.0.1:39281/mcp",
       "headers": {
-        "Authorization": "Bearer <TOKEN_TRONG_APP>"
+        "Authorization": "Bearer <TOKEN_FROM_APP>"
       }
     }
   }
@@ -100,10 +102,10 @@ Hostdeck tích hợp sẵn MCP Server cục bộ (mặc định cổng `39281`),
 
 **Claude Code**:
 ```bash
-claude mcp add --transport http hostdeck http://127.0.0.1:39281/mcp --header "Authorization: Bearer <TOKEN_TRONG_APP>"
+claude mcp add --transport http hostdeck http://127.0.0.1:39281/mcp --header "Authorization: Bearer <TOKEN_FROM_APP>"
 ```
 
-**Claude Desktop (`claude_desktop_config.json`, yêu cầu Node.js)**:
+**Claude Desktop (`claude_desktop_config.json`, requires Node.js)**:
 ```json
 {
   "mcpServers": {
@@ -114,84 +116,84 @@ claude mcp add --transport http hostdeck http://127.0.0.1:39281/mcp --header "Au
         "mcp-remote",
         "http://127.0.0.1:39281/mcp",
         "--header",
-        "Authorization: Bearer <TOKEN_TRONG_APP>"
+        "Authorization: Bearer <TOKEN_FROM_APP>"
       ]
     }
   }
 }
 ```
 
-### Phân quyền & Cơ chế bảo vệ
+### Permission Modes & Safeguards
 
-| Chế độ | Số tool | Hành vi |
+| Mode | Tools | Behavior |
 | --- | --- | --- |
-| `Chỉ đọc` (Read-only) | 13 | Chỉ cho đọc thông số VPS, log, Docker, PM2, Cloudflare Tunnel, cổng mở, danh sách/nội dung file. |
-| `Hỏi xác nhận` (Ask) | 16 | Mở thêm `exec_command`, `sftp_write_file`, `pm2_action`. Mỗi lần AI gọi, app bật hộp thoại để duyệt hoặc từ chối. |
-| `Chạy lệnh` (Full) | 16 | Tự thực thi không bật hộp thoại duyệt. |
+| `Read-only` | 13 | Read-only access to metrics, logs, Docker, PM2, Cloudflare Tunnel, open ports, and SFTP reads. |
+| `Ask each` | 16 | Adds `exec_command`, `sftp_write_file`, and `pm2_action`. Every call opens an approval dialog in Hostdeck before running. |
+| `Full exec` | 16 | Runs write tools directly without prompting. |
 
-- **Command Guard** (luôn bật ở mọi chế độ): chặn cứng các lệnh phá hủy (`rm -rf /`, `rm -fr /*`, `mkfs`, `dd` ghi trực tiếp `/dev/*`, `shutdown`/`reboot`/`poweroff`, fork bomb).
-- **Time Machine Rollback**: mọi file AI sửa qua `sftp_write_file` đều tự chụp bản cũ trước khi ghi; có nút `Rollback` trực tiếp trong lịch sử gọi MCP.
+- **Command Guard** (always active): blocks destructive commands (`rm -rf /`, `rm -fr /*`, `mkfs`, `dd` writing to `/dev/*`, `shutdown`/`reboot`/`poweroff`, fork bombs).
+- **Time Machine Rollback**: every `sftp_write_file` call saves a backup first, with a `Rollback` button inside the MCP call history.
 
 <details>
-<summary>Danh sách 16 MCP Tools</summary>
+<summary>List of 16 MCP Tools</summary>
 
-| Tool | Loại | Chức năng |
+| Tool | Type | Description |
 | --- | --- | --- |
-| `list_servers` | Read | Liệt kê danh sách VPS và trạng thái kết nối |
-| `connect_server` | Read | Mở kết nối SSH tới VPS (kiểm tra host key TOFU) |
-| `get_metrics` | Read | Đọc CPU, RAM, ổ đĩa, mạng và tiến trình |
-| `read_logs` | Read | Đọc dịch vụ lỗi và log `journalctl` gần nhất |
-| `list_services` | Read | Liệt kê và lọc dịch vụ systemd |
-| `pm2_list` | Read | Xem danh sách tiến trình PM2 |
-| `pm2_logs` | Read | Đọc log của ứng dụng PM2 |
-| `docker_overview` | Read | Xem containers, images, volumes, Compose stacks |
-| `docker_logs` | Read | Đọc log container Docker |
-| `cf_tunnel_status` | Read | Xem trạng thái Cloudflare Tunnel, Edge POP và route |
-| `list_ports` | Read | Liệt kê cổng TCP/UDP đang mở (`ss -tulpn`) |
-| `sftp_list_dir` | Read | Liệt kê thư mục và tệp trên VPS |
-| `sftp_read_file` | Read | Đọc nội dung tệp văn bản / cấu hình |
-| `pm2_action` | Write | `reload` / `restart` / `stop` / `start` / `flush` PM2 |
-| `sftp_write_file` | Write | Ghi tệp lên VPS (tự chụp Time Machine trước khi ghi) |
-| `exec_command` | Write | Chạy lệnh shell qua SSH (qua lớp Command Guard) |
+| `list_servers` | Read | List saved VPS servers and connection status |
+| `connect_server` | Read | Open an SSH connection (with TOFU host key verification) |
+| `get_metrics` | Read | Read CPU, RAM, disk, network, and top processes |
+| `read_logs` | Read | Read failed systemd units and recent `journalctl` entries |
+| `list_services` | Read | List and filter systemd services |
+| `pm2_list` | Read | List PM2 processes |
+| `pm2_logs` | Read | Read recent logs of a PM2 app |
+| `docker_overview` | Read | Inspect containers, images, volumes, and Compose stacks |
+| `docker_logs` | Read | Read Docker container logs |
+| `cf_tunnel_status` | Read | Inspect Cloudflare Tunnel status, Edge POPs, and routes |
+| `list_ports` | Read | List open TCP/UDP ports (`ss -tulpn`) |
+| `sftp_list_dir` | Read | List directory contents on a VPS |
+| `sftp_read_file` | Read | Read a text or config file |
+| `pm2_action` | Write | `reload` / `restart` / `stop` / `start` / `flush` a PM2 app |
+| `sftp_write_file` | Write | Write a file (auto Time Machine backup before save) |
+| `exec_command` | Write | Run a shell command over SSH (checked by Command Guard) |
 
 </details>
 
 ---
 
-## Lưu trữ & Bảo mật
+## Storage & Security
 
-- **Vị trí lưu dữ liệu**: `%APPDATA%\com.nodepilot.app\nodepilot.db`
-- **Mã hóa cục bộ**: Mật khẩu SSH, private key, token MCP và webhook cảnh báo được mã hóa bằng mật khẩu chủ trên máy, tự xóa khỏi bộ nhớ khi khóa két.
-- **Cảnh báo đổi Host Key**: Kiểm tra fingerprint SSH theo cơ chế TOFU, cảnh báo ngay nếu khóa máy chủ thay đổi bất thường.
-- **Tự động khóa**: Khóa két và đóng phiên SSH sau thời gian không thao tác (mặc định 15 phút, tùy chỉnh hoặc tắt trong Cài đặt).
-- **Sao lưu & Chuyển máy**: Xuất/nhập toàn bộ dữ liệu két qua file `.npvault` có mật khẩu riêng trong **Cài đặt**.
-- **Quên mật khẩu chủ**: Không có backdoor khôi phục. Nếu quên mật khẩu, xóa file `nodepilot.db` tại đường dẫn trên để tạo lại két mới.
+- **Data file**: `%APPDATA%\com.nodepilot.app\nodepilot.db`
+- **Local encryption**: SSH passwords, private keys, MCP Bearer Token, and alert webhooks are encrypted with your master password and wiped from memory when locked.
+- **Host key verification**: TOFU (Trust On First Use) alerts you immediately if a server's SSH fingerprint changes.
+- **Auto-lock**: Locks the vault and closes active SSH sessions after inactivity (15 minutes by default, configurable in Settings).
+- **Backup & transfer**: Export/import all vault data as a password-protected `.npvault` file in **Settings**.
+- **Forgot master password**: There is no recovery backdoor. Delete `nodepilot.db` at the path above to reset and create a new vault.
 
 ---
 
-## Build từ mã nguồn
+## Build from Source
 
-Yêu cầu: **Node.js 20+**, **Rust stable** (MSVC hoặc GNU `w64devkit`).
+Requires **Node.js 20+** and **Rust stable** (MSVC or GNU `w64devkit`).
 
 ```powershell
-# 1. Cài dependencies frontend
+# 1. Install frontend dependencies
 npm install
 
-# 2. Chạy chế độ dev
+# 2. Run in development mode
 npm run tauri:dev
 
-# 3. Chạy kiểm thử Rust (18 tests: Vault, SSH, PM2, MCP Server, Command Guard, E2E)
+# 3. Run Rust test suite (18 tests: Vault, SSH, PM2, MCP Server, Command Guard, E2E)
 cd src-tauri
 cargo test
 
-# 4. Build bản portable .exe (nhúng sẵn frontend dist/)
+# 4. Build portable .exe (embeds frontend dist/)
 cd ..
 npm run build
 cd src-tauri
 cargo build --release --features tauri/custom-protocol --bin nodepilot
 ```
 
-File thực thi xuất ra tại `src-tauri/target/release/nodepilot.exe`. Để đóng gói bộ cài Windows (`.msi` / NSIS), chạy `npm run tauri:build`.
+The compiled executable is at `src-tauri/target/release/nodepilot.exe`. For Windows installers (`.msi` / NSIS), run `npm run tauri:build`.
 
 ---
 
