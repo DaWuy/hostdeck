@@ -1,0 +1,364 @@
+@import "tailwindcss";
+
+/* Bộ mặt: Clean (P13) — đồng bộ sáng mặc định, kèm chế độ tối Midnight (.dark) */
+:root,
+.force-light {
+  color-scheme: light;
+  --app-font: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --mono-font: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  /* Màu nhấn thương hiệu NodePilot — Xanh dương Enterprise (5,17:1 với chữ trắng) */
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+  --primary-foreground: #ffffff;
+  --primary-light: rgb(37 99 235 / 0.08);
+
+  --background: #f4f4f6;
+  --surface: #ffffff;
+  --foreground: #222328;
+  --muted: #71717a;
+  --border: rgb(0 0 0 / 0.06);
+  --border-strong: rgb(0 0 0 / 0.1);
+  --tab-rail: color-mix(in srgb, var(--foreground) 10%, transparent);
+
+  --surface-overlay: #ffffff;
+  --elevation-popover: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+  --elevation-modal: 0 20px 25px -5px rgb(0 0 0 / 0.12), 0 8px 10px -6px rgb(0 0 0 / 0.1);
+  --elevation-card: 0 1px 2px 0 rgb(0 0 0 / 0.04), 0 2px 8px -2px rgb(0 0 0 / 0.06);
+
+  --item-hover: #f4f4f6;
+  --chart-fill: var(--primary);
+
+  --secondary: #e7e8ec;
+  --secondary-hover: #dbdce2;
+  --tab-selected: color-mix(in srgb, var(--foreground) 8%, transparent);
+  --background-hover: #e7e7ea;
+  --surface-hover: #f8f8fa;
+
+  --button-hover-surface: #f1f1f3;
+  --button-hover-page: #e4e4e7;
+  --button-hover: var(--button-hover-page);
+
+  --shadow-segment-track: inset 0 0 0 1px rgb(0 0 0 / 0.05), inset 0 1px 2px rgb(0 0 0 / 0.04);
+  --shadow-segment-thumb: 0 0 0 1px rgb(0 0 0 / 0.04), 0 1px 2px rgb(0 0 0 / 0.06), 0 2px 6px -2px rgb(0 0 0 / 0.08);
+
+  --ring-focus: color-mix(in srgb, var(--primary) 12%, transparent);
+  --border-focus: var(--primary);
+
+  /* Màu mang nghĩa (M7 / M30) */
+  --danger: #c70036;
+  --danger-bg: rgb(255 32 86 / 0.1);
+  --danger-bg-hover: rgb(255 32 86 / 0.15);
+
+  --error: #fb2c36;
+  --error-ring: rgb(251 44 54 / 0.1);
+  --error-text: #e7000b;
+  --error-bg: #fef2f2;
+  --error-border: #ffc9c9;
+  --error-strong: #c10007;
+
+  --success-bg: #ecfdf5;
+  --success: #007a55;
+  --warning-bg: #fffbeb;
+  --warning: #bb4d00;
+  --neutral-bg: #f4f4f5;
+  --neutral: #52525c;
+
+  --radius: 0.75rem;
+}
+
+.dark,
+.force-dark {
+  color-scheme: dark;
+
+  --primary: #60a5fa;
+  --primary-hover: #93c5fd;
+  --primary-foreground: #05060f;
+  --primary-light: rgba(96, 165, 250, 0.14);
+
+  --background: #05060f;
+  --chart-fill: color-mix(in srgb, var(--primary) 75%, transparent);
+
+  --surface: #0f111a;
+  --surface-overlay: #171a26;
+  --elevation-popover: 0 10px 15px -3px rgb(0 0 0 / 0.5), 0 4px 6px -4px rgb(0 0 0 / 0.5);
+  --elevation-card: 0 1px 2px 0 rgb(0 0 0 / 0.4);
+  --elevation-modal: 0 20px 25px -5px rgb(0 0 0 / 0.6), 0 8px 10px -6px rgb(0 0 0 / 0.6);
+
+  --item-hover: rgb(255 255 255 / 0.06);
+  --secondary: rgb(255 255 255 / 0.09);
+  --secondary-hover: rgb(255 255 255 / 0.14);
+  --tab-selected: #1c2030;
+
+  --background-hover: #171a26;
+  --surface-hover: #141722;
+  --button-hover-surface: rgb(255 255 255 / 0.08);
+  --button-hover-page: rgb(255 255 255 / 0.08);
+
+  --shadow-segment-track: inset 0 0 0 1px var(--border), inset 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-segment-thumb: 0 0 0 1px var(--border-strong), inset 0 1px 0 rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.5);
+
+  --ring-focus: rgba(96, 165, 250, 0.16);
+  --border-focus: rgba(96, 165, 250, 0.55);
+
+  --foreground: #e9edf5;
+  --muted: #8b93a7;
+  --border: rgb(255 255 255 / 0.06);
+  --border-strong: rgb(255 255 255 / 0.1);
+
+  --danger: #ff637e;
+  --danger-bg: rgb(255 32 86 / 0.12);
+  --danger-bg-hover: rgb(255 32 86 / 0.18);
+
+  --error: #fb2c36;
+  --error-ring: rgb(251 44 54 / 0.16);
+  --error-text: #ff6467;
+  --error-bg: rgb(251 44 54 / 0.12);
+  --error-border: rgb(251 44 54 / 0.3);
+  --error-strong: #ff6467;
+
+  --success-bg: rgb(0 188 125 / 0.15);
+  --success: #00d492;
+  --warning-bg: rgb(254 154 0 / 0.15);
+  --warning: #ff8904;
+  --neutral-bg: rgb(113 113 123 / 0.15);
+  --neutral: #9f9fa9;
+}
+
+@theme inline {
+  --font-sans: var(--app-font);
+  --font-mono: var(--mono-font);
+
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-light: var(--primary-light);
+
+  --color-background: var(--background);
+  --color-background-hover: var(--background-hover);
+  --color-surface: var(--surface);
+  --color-surface-hover: var(--surface-hover);
+  --color-surface-overlay: var(--surface-overlay);
+  --color-item-hover: var(--item-hover);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-tab-rail: var(--tab-rail);
+  --color-chart-fill: var(--chart-fill);
+  --color-secondary: var(--secondary);
+  --color-secondary-hover: var(--secondary-hover);
+  --color-button-hover: var(--button-hover);
+  --color-tab-selected: var(--tab-selected);
+
+  --color-danger: var(--danger);
+  --color-danger-bg: var(--danger-bg);
+  --color-danger-bg-hover: var(--danger-bg-hover);
+  --color-error: var(--error);
+  --color-error-text: var(--error-text);
+  --color-error-bg: var(--error-bg);
+  --color-error-border: var(--error-border);
+  --color-error-strong: var(--error-strong);
+  --color-success: var(--success);
+  --color-success-bg: var(--success-bg);
+  --color-warning: var(--warning);
+  --color-warning-bg: var(--warning-bg);
+  --color-neutral: var(--neutral);
+  --color-neutral-bg: var(--neutral-bg);
+
+  --border-color-focus: var(--border-focus);
+  --ring-color-focus: var(--ring-focus);
+
+  --shadow-card: var(--elevation-card);
+  --shadow-popover: var(--elevation-popover);
+  --shadow-modal: var(--elevation-modal);
+}
+
+@custom-variant dark (&:where(.dark, .dark *, .force-dark, .force-dark *):not(:where(.force-light, .force-light *)));
+
+.bg-surface *,
+.bg-surface-overlay * {
+  --button-hover: var(--button-hover-surface);
+}
+.bg-surface .bg-background *,
+[class~="hover:bg-item-hover"]:hover * {
+  --button-hover: var(--button-hover-page);
+}
+
+/* Thanh cuộn tự ẩn 4px (luật I18) */
+* {
+  --scrollbar-thumb: transparent;
+}
+*:hover {
+  --scrollbar-thumb: color-mix(in srgb, var(--foreground) 16%, transparent);
+}
+::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--foreground) 38%, transparent);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+  *:hover {
+    scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent;
+  }
+}
+
+.scrollbar-clean,
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.scrollbar-clean::-webkit-scrollbar,
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+body {
+  font-family: var(--app-font);
+  background-color: var(--background);
+  color: var(--foreground);
+  margin: 0;
+  padding: 0;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.font-mono-code {
+  font-family: var(--mono-font);
+}
+
+/* Luật I13: không vẽ vòng focus mặc định trình duyệt lên nút và link */
+a:focus,
+a:focus-visible,
+button:focus,
+button:focus-visible {
+  outline: none;
+}
+
+/* Các lớp nền/control ngữ nghĩa chuẩn Enterprise (tự chuyển Sáng Clean ↔ Tối Midnight) */
+.glass-panel,
+.np-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.875rem;
+}
+
+.np-panel-inset {
+  background: var(--background);
+  border: 1px solid var(--border);
+}
+
+.np-btn {
+  background: var(--secondary);
+  border: 1px solid transparent;
+  color: var(--foreground);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.np-btn:hover:not(:disabled) {
+  background: var(--secondary-hover);
+}
+
+.np-btn-primary {
+  background: var(--primary);
+  border: 1px solid transparent;
+  color: var(--primary-foreground);
+  transition: background-color 120ms ease;
+}
+
+.np-btn-primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+.np-btn-danger {
+  background: var(--danger-bg);
+  border: 1px solid transparent;
+  color: var(--danger);
+  transition: background-color 120ms ease;
+}
+
+.np-btn-danger:hover:not(:disabled) {
+  background: var(--danger-bg-hover);
+}
+
+.np-btn-green {
+  background: var(--primary);
+  border: 1px solid transparent;
+  color: var(--primary-foreground);
+  transition: background-color 120ms ease;
+}
+
+.np-btn-green:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+.np-input {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--foreground);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.np-input::placeholder {
+  color: var(--muted);
+}
+
+.np-input:focus {
+  outline: none;
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 2px var(--ring-focus);
+}
+
+.seg-track {
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+  box-shadow: var(--shadow-segment-track);
+}
+
+.seg-active {
+  background: var(--surface);
+  color: var(--foreground);
+  font-weight: 500;
+  box-shadow: var(--shadow-segment-thumb);
+}
+
+.dark .seg-track {
+  background: #090b12;
+}
+
+.dark .seg-active {
+  background: #23283b;
+}
+
+/* Terminal & Code Editor luôn tối có chủ đích */
+.term-panel {
+  background: #0d1117;
+  color: #e6edf3;
+  font-family: var(--mono-font);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.xterm {
+  padding: 10px 12px;
+}
+
+.xterm-viewport::-webkit-scrollbar {
+  width: 6px;
+}
+
+.xterm-viewport::-webkit-scrollbar-thumb {
+  background: #2e3547;
+  border-radius: 3px;
+}

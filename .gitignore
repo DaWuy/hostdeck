@@ -1,0 +1,12 @@
+node_modules/
+dist/
+release-portable/
+src-tauri/target/
+src-tauri/gen/schemas/
+src-tauri/tools/windres.exe
+*.log
+.DS_Store
+Thumbs.db
+.env
+.env.local
+*.npvault
