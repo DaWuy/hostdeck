@@ -1,7 +1,7 @@
 {
   "name": "hostdeck",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Hostdeck - Linux VPS manager for Windows",
   "type": "module",
   "scripts": {

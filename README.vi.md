@@ -16,7 +16,7 @@
 ## Tải về & Yêu cầu
 
 - **Hệ điều hành**: Windows 10 / 11 (64-bit, có sẵn Microsoft Edge WebView2).
-- **Cài đặt**: Tải file `hostdeck-v1.1.0-windows-x64.zip` tại mục [Releases](https://github.com/ttkienn/hostdeck/releases), giải nén ra thư mục rồi chạy `hostdeck.exe` (giữ `WebView2Loader.dll` nằm cùng thư mục).
+- **Cài đặt**: Tải bản chạy trực tiếp 1 file `hostdeck-portable-x64.exe` hoặc bộ cài Windows (`.exe` / `.msi`) tại mục [Releases](https://github.com/ttkienn/hostdeck/releases).
 - **VPS hỗ trợ**: Linux (Ubuntu, Debian, CentOS, Rocky, AlmaLinux, Alpine...) kết nối qua SSH (Password, Private Key, Ed25519 hoặc ProxyJump/Bastion).
 - **Ngôn ngữ & Giao diện**: Tiếng Việt / English, chế độ Tối / Sáng, nút che toàn bộ IP trên UI khi chụp màn hình.
 
