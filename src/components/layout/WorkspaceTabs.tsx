@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   LayoutGrid,
   Terminal,
@@ -18,7 +18,7 @@ import {
   ScrollText,
   Settings,
   KeyRound,
-  Radar,
+  ArrowLeftRight,
   Plus,
   X,
 } from "lucide-react";
@@ -34,7 +34,7 @@ const TAB_ICONS: Record<ActiveSection, React.ComponentType<{ className?: string 
   proxy: Globe,
   backups: Database,
   security: Shield,
-  ports: Radar,
+  ports: ArrowLeftRight,
   maintenance: Clock,
   services: Activity,
   fleet: Server,
@@ -56,13 +56,14 @@ const QUICK_OPEN_LIST: ActiveSection[] = [
   "docker",
   "proxy",
   "security",
+  "ai",
+  "services",
+  "ports",
   "backups",
   "maintenance",
-  "services",
   "batch",
   "alerts",
   "diagnostics",
-  "ai",
   "agent",
   "audit",
   "settings",
@@ -80,11 +81,32 @@ export const WorkspaceTabs: React.FC = () => {
   const { t } = useT();
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number }>({ top: 76, left: 240 });
+  const btnRef = useRef<HTMLButtonElement | null>(null);
   const selectedServer = servers.find((s) => s.id === selectedServerId) ?? null;
+
+  const toggleMenu = () => {
+    if (!menuOpen && btnRef.current) {
+      const rect = btnRef.current.getBoundingClientRect();
+      const menuW = 200;
+      const left = Math.min(rect.left, Math.max(8, window.innerWidth - menuW - 12));
+      setMenuPos({ top: rect.bottom + 4, left });
+    }
+    setMenuOpen((o) => !o);
+  };
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menuOpen]);
 
   return (
     <div className="relative flex h-9 shrink-0 select-none items-center gap-1 border-b border-border bg-surface/60 px-3 lg:px-5">
-      <div className="no-scrollbar flex items-center gap-1 overflow-x-auto">
+      <div className="no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto">
         {openTabs.map((sec) => {
           const Icon = TAB_ICONS[sec];
           const active = activeSection === sec;
@@ -121,44 +143,62 @@ export const WorkspaceTabs: React.FC = () => {
             </div>
           );
         })}
-
-        <div className="relative">
-          <button
-            type="button"
-            onClick={() => setMenuOpen((o) => !o)}
-            title={t("tabs.newTab")}
-            aria-label={t("tabs.newTab")}
-            className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted transition-colors hover:bg-item-hover hover:text-foreground"
-          >
-            <Plus className="size-3.5" />
-          </button>
-
-          {menuOpen && (
-            <>
-              <div className="fixed inset-0 z-30" onClick={() => setMenuOpen(false)} />
-              <div className="absolute left-0 top-8 z-40 flex max-h-80 w-48 flex-col gap-0.5 overflow-y-auto rounded-xl border border-border bg-surface-overlay p-1 shadow-popover">
-                {QUICK_OPEN_LIST.map((sec) => {
-                  const Icon = TAB_ICONS[sec];
-                  return (
-                    <button
-                      key={sec}
-                      type="button"
-                      onClick={() => {
-                        setActiveSection(sec);
-                        setMenuOpen(false);
-                      }}
-                      className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-xs font-medium text-foreground transition-colors hover:bg-item-hover"
-                    >
-                      <Icon className="size-3.5 shrink-0 text-muted" />
-                      <span className="truncate">{t(`sec.${sec}`)}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </>
-          )}
-        </div>
       </div>
+
+      <button
+        ref={btnRef}
+        type="button"
+        onClick={toggleMenu}
+        title={t("tabs.newTab")}
+        aria-label={t("tabs.newTab")}
+        aria-expanded={menuOpen}
+        className={`inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors ${
+          menuOpen
+            ? "bg-tab-selected text-foreground"
+            : "text-muted hover:bg-item-hover hover:text-foreground"
+        }`}
+      >
+        <Plus className="size-3.5" />
+      </button>
+
+      {menuOpen && (
+        <>
+          <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
+          <div
+            style={{ top: menuPos.top, left: menuPos.left }}
+            className="fixed z-50 flex max-h-80 w-52 flex-col gap-0.5 overflow-y-auto rounded-xl border border-border bg-surface-overlay p-1 shadow-popover"
+          >
+            {QUICK_OPEN_LIST.map((sec) => {
+              const Icon = TAB_ICONS[sec];
+              const isOpen = openTabs.includes(sec);
+              const isActive = activeSection === sec;
+              return (
+                <button
+                  key={sec}
+                  type="button"
+                  onClick={() => {
+                    setActiveSection(sec);
+                    setMenuOpen(false);
+                  }}
+                  className={`flex h-8 w-full shrink-0 cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 text-left text-xs font-medium transition-colors ${
+                    isActive
+                      ? "bg-secondary text-foreground"
+                      : "text-foreground hover:bg-item-hover"
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Icon className={`size-3.5 shrink-0 ${isActive ? "text-primary" : "text-muted"}`} />
+                    <span className="truncate">{t(`sec.${sec}`)}</span>
+                  </span>
+                  {isOpen && (
+                    <span className="size-1.5 shrink-0 rounded-full bg-primary/60" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
     </div>
   );
 };
