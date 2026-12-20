@@ -16,7 +16,7 @@ Desktop Linux VPS manager for Windows. Runs locally with no cloud sync and no re
 ## Download & Requirements
 
 - **OS**: Windows 10 / 11 (64-bit, Microsoft Edge WebView2 included).
-- **Install**: Download the portable `hostdeck.exe` (~13 MB) from [Releases](https://github.com/ttkienn/hostdeck/releases) and run it directly.
+- **Install**: Download `hostdeck-v1.1.0-windows-x64.zip` from [Releases](https://github.com/ttkienn/hostdeck/releases), extract it, and run `hostdeck.exe` (keep `WebView2Loader.dll` in the same folder).
 - **Supported VPS**: Any Linux server (Ubuntu, Debian, CentOS, Rocky, AlmaLinux, Alpine, etc.) accessible over SSH (Password, Private Key, Ed25519, or ProxyJump/Bastion).
 - **UI**: English / Vietnamese, Dark / Light theme, one-click Hide IP toggle for screenshots.
 
