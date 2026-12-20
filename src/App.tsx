@@ -34,6 +34,7 @@ import { AgentView } from "./components/agent/AgentView";
 import { SshKeysView } from "./components/keys/SshKeysView";
 import { AuditLogsView } from "./components/audit/AuditLogsView";
 import { SettingsView } from "./components/settings/SettingsView";
+import { AboutView } from "./components/about/AboutView";
 
 export const App: React.FC = () => {
   const {
@@ -208,6 +209,7 @@ export const App: React.FC = () => {
             {activeSection === "keys" && <SshKeysView />}
             {activeSection === "audit" && <AuditLogsView />}
             {activeSection === "settings" && <SettingsView />}
+            {activeSection === "about" && <AboutView />}
           </main>
 
           <StatusBar />

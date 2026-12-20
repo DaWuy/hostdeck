@@ -46,6 +46,7 @@ const DICT: Record<string, { vi: string; en: string }> = {
   "sec.keys": { vi: "Khóa SSH", en: "SSH Keys" },
   "sec.audit": { vi: "Lịch sử", en: "History" },
   "sec.settings": { vi: "Cài đặt", en: "Settings" },
+  "sec.about": { vi: "Tác giả & Hỗ trợ", en: "About & Support" },
   "tabs.newTab": { vi: "Mở tab", en: "New tab" },
 
   // Status bar

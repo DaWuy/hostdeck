@@ -26,6 +26,7 @@ import {
   Moon,
   Settings,
   ArrowLeftRight,
+  Info,
 } from "lucide-react";
 import { useAppStore } from "../../stores/appStore";
 import { useT } from "../../lib/i18n";
@@ -336,7 +337,21 @@ export const Sidebar: React.FC = () => {
       </div>
 
       {/* Footer: borderless clean controls */}
-      <div className="shrink-0 border-t border-border p-2">
+      <div className="shrink-0 space-y-1 border-t border-border p-2">
+        <button
+          type="button"
+          onClick={() => setActiveSection("about")}
+          aria-current={activeSection === "about" ? "page" : undefined}
+          className={`flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2 text-xs font-medium transition-colors ${
+            activeSection === "about"
+              ? "bg-secondary text-foreground"
+              : "text-muted hover:bg-item-hover hover:text-foreground"
+          }`}
+        >
+          <Info className="size-3.5 shrink-0" />
+          <span className="truncate">{t("sec.about")}</span>
+        </button>
+
         <div className="flex items-center justify-between gap-1">
           <button
             type="button"

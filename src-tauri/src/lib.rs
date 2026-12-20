@@ -270,6 +270,7 @@ pub fn run() {
             commands::local_write_file,
             commands::local_read_file_base64,
             commands::local_open_path,
+            commands::open_external_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running NodePilot application");

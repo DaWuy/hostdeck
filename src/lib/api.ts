@@ -531,4 +531,6 @@ export const api = {
     invoke<string>("local_read_file_base64", { path }),
   localOpenPath: (path: string) =>
     invoke<void>("local_open_path", { path }),
+  openExternalUrl: (url: string) =>
+    invoke<void>("open_external_url", { url }),
 };

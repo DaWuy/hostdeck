@@ -21,6 +21,7 @@ import {
   ArrowLeftRight,
   Plus,
   X,
+  Info,
 } from "lucide-react";
 import { useAppStore } from "../../stores/appStore";
 import { useT } from "../../lib/i18n";
@@ -46,6 +47,7 @@ const TAB_ICONS: Record<ActiveSection, React.ComponentType<{ className?: string 
   keys: KeyRound,
   audit: ScrollText,
   settings: Settings,
+  about: Info,
 };
 
 const QUICK_OPEN_LIST: ActiveSection[] = [
@@ -67,6 +69,7 @@ const QUICK_OPEN_LIST: ActiveSection[] = [
   "agent",
   "audit",
   "settings",
+  "about",
 ];
 
 export const WorkspaceTabs: React.FC = () => {

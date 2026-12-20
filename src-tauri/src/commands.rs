@@ -2508,3 +2508,36 @@ pub async fn local_open_path(state: State<'_, AppState>, path: String) -> AppRes
     }
     Ok(())
 }
+
+#[tauri::command]
+pub async fn open_external_url(url: String) -> AppResult<()> {
+    let u = url.trim();
+    if !(u.starts_with("https://") || u.starts_with("http://") || u.starts_with("mailto:")) {
+        return Err(AppError::InvalidInput("Unsupported URL scheme.".into()));
+    }
+    if u.chars().any(|c| c.is_control() || matches!(c, '"' | '\'' | '`' | '|' | '&' | ';' | '<' | '>')) {
+        return Err(AppError::InvalidInput("Invalid characters in URL.".into()));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", u])
+            .spawn()
+            .map_err(|e| AppError::Io(format!("Cannot open URL: {e}")))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(u)
+            .spawn()
+            .map_err(|e| AppError::Io(format!("Cannot open URL: {e}")))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(u)
+            .spawn()
+            .map_err(|e| AppError::Io(format!("Cannot open URL: {e}")))?;
+    }
+    Ok(())
+}

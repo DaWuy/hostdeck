@@ -216,7 +216,8 @@ export type ActiveSection =
   | "agent"
   | "keys"
   | "audit"
-  | "settings";
+  | "settings"
+  | "about";
 
 // --- Phase 2: Systemd, Logs, Ports, Security, Maintenance ---
 
