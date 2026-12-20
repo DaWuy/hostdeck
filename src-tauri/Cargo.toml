@@ -4,6 +4,7 @@ version = "1.1.1"
 description = "Hostdeck - Linux VPS manager for Windows"
 authors = ["Thiệu Trung Kiên"]
 edition = "2021"
+default-run = "nodepilot"
 
 [lib]
 name = "nodepilot_lib"
