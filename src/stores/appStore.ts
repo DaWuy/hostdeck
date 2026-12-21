@@ -97,6 +97,9 @@ interface AppState {
 
   setActiveSection: (section: ActiveSection) => void;
   closeTab: (section: ActiveSection) => void;
+  closeOtherTabs: (section: ActiveSection) => void;
+  closeTabsToRight: (section: ActiveSection) => void;
+  closeAllTabs: () => void;
   setSelectedServerId: (id: string | null) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setMobileNavOpen: (open: boolean) => void;
@@ -222,6 +225,22 @@ export const useAppStore = create<AppState>((set, get) => ({
           : s.activeSection;
       return { openTabs: remaining, activeSection: nextActive };
     }),
+
+  closeOtherTabs: (section) =>
+    set((s) => s.openTabs.includes(section) ? { openTabs: [section], activeSection: section } : s),
+
+  closeTabsToRight: (section) =>
+    set((s) => {
+      const index = s.openTabs.indexOf(section);
+      if (index < 0) return s;
+      const remaining = s.openTabs.slice(0, index + 1);
+      return {
+        openTabs: remaining,
+        activeSection: remaining.includes(s.activeSection) ? s.activeSection : section,
+      };
+    }),
+
+  closeAllTabs: () => set({ openTabs: ["fleet"], activeSection: "fleet" }),
 
   setSelectedServerId: (selectedServerId) => set({ selectedServerId }),
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
@@ -440,6 +459,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       const stillValid = servers.some((srv) => srv.id === s.selectedServerId);
       return {
         servers,
+        metricsByServer: Object.fromEntries(
+          Object.entries(s.metricsByServer).filter(([id]) => servers.some((server) => server.id === id && server.connected)),
+        ),
         selectedServerId: stillValid
           ? s.selectedServerId
           : servers[0]?.id ?? null,
