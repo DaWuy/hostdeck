@@ -58,11 +58,16 @@ echo "===AES==="
 (grep -qm1 ' aes ' /proc/cpuinfo 2>/dev/null && echo "yes") || echo "no"
 echo "===IP==="
 (curl -4 -fsS --max-time 4 https://api.ipify.org 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo "N/A")
+# api.ipify.org replies without a trailing newline; without this echo the next
+# section marker is glued onto the IP line and DISK_W is lost.
+echo
 echo "===DISK_W==="
-(dd if=/dev/zero of=/tmp/.np_bench_test bs=1M count=64 conv=fdatasync 2>&1 | tail -n1) || true
+(dd if=/dev/zero of=/var/tmp/.np_bench_test bs=1M count=64 conv=fdatasync 2>&1 | tail -n1) || true
 echo "===DISK_R==="
-(dd if=/tmp/.np_bench_test of=/dev/null bs=1M 2>&1 | tail -n1) || true
-rm -f /tmp/.np_bench_test
+# iflag=direct bypasses the page cache (the file was just written, so a cached
+# read measures RAM); fall back to a plain read where O_DIRECT is unsupported.
+((dd if=/var/tmp/.np_bench_test of=/dev/null bs=1M iflag=direct 2>&1 || dd if=/var/tmp/.np_bench_test of=/dev/null bs=1M 2>&1) | tail -n1) || true
+rm -f /var/tmp/.np_bench_test
 echo "===CPU_HASH==="
 T0=$(date +%s%3N 2>/dev/null || echo 0)
 dd if=/dev/zero bs=1M count=128 2>/dev/null | sha256sum >/dev/null 2>&1
@@ -151,7 +156,20 @@ pub fn parse_benchmark_output(raw: &str) -> BenchmarkReport {
     let mut secs: HashMap<String, String> = HashMap::new();
     let mut cur: Option<String> = None;
     let mut buf = String::new();
+    // A command whose output lacks a trailing newline glues the next marker onto
+    // its last line ("1.2.3.4===DISK_W==="): split such a marker onto its own line.
+    let mut lines: Vec<&str> = Vec::new();
     for line in raw.lines() {
+        let t = line.trim_end();
+        match t.find("===") {
+            Some(i) if i > 0 && t.ends_with("===") && t.len() - i > 6 => {
+                lines.push(&t[..i]);
+                lines.push(&t[i..]);
+            }
+            _ => lines.push(line),
+        }
+    }
+    for line in lines {
         let t = line.trim();
         if t.starts_with("===") && t.ends_with("===") && t.len() > 6 {
             if let Some(k) = cur.take() {
@@ -173,7 +191,7 @@ pub fn parse_benchmark_output(raw: &str) -> BenchmarkReport {
     let cpu_cores = get("CORES").parse::<u32>().unwrap_or(1);
     let virtualization = get("VIRT");
     let aes_ni = get("AES").eq_ignore_ascii_case("yes");
-    let public_ip = get("IP");
+    let public_ip = get("IP").split_whitespace().next().unwrap_or("").to_string();
     let disk_write_mbps = parse_dd_mbps(&get("DISK_W"));
     let disk_read_mbps = parse_dd_mbps(&get("DISK_R"));
     let cpu_hash_ms = get("CPU_HASH").parse::<u64>().unwrap_or(0);
@@ -232,4 +250,32 @@ fn parse_ping_avg_ms(line: &str) -> Option<f64> {
     let stats = after_eq.split_whitespace().next()?;
     let avg = stats.split('/').nth(1)?.parse::<f64>().ok()?;
     Some((avg * 100.0).round() / 100.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn benchmark_parses_marker_glued_to_ip_line() {
+        // api.ipify.org prints no trailing newline, gluing the next marker on.
+        let raw = "===CPU===\n QEMU Virtual CPU version 2.5+\n===CORES===\n5\n===VIRT===\nkvm\n===AES===\nyes\n\
+===IP===\n203.0.113.7===DISK_W===\n67108864 bytes (67 MB, 64 MiB) copied, 0.222652 s, 301 MB/s\n\
+===DISK_R===\n67108864 bytes (67 MB, 64 MiB) copied, 0.05 s, 1.2 GB/s\n===CPU_HASH===\n570\n\
+===PING_CF===\nrtt min/avg/max/mdev = 30.1/32.47/35.0/1.0 ms\n===PING_GG===\nrtt min/avg/max/mdev = 27.0/28.31/30.0/1.0 ms\n";
+        let r = parse_benchmark_output(raw);
+        assert_eq!(r.public_ip, "203.0.113.7");
+        assert_eq!(r.disk_write_mbps, 301.0);
+        assert_eq!(r.disk_read_mbps, 1228.8);
+        assert_eq!(r.cpu_cores, 5);
+        assert_eq!(r.cpu_hash_ms, 570);
+        assert_eq!(r.ping_google_ms, Some(28.31));
+    }
+
+    #[test]
+    fn benchmark_script_ends_ip_section_with_newline() {
+        let ip = BENCHMARK_CMD.find("api.ipify.org").unwrap();
+        let disk = BENCHMARK_CMD.find("echo \"===DISK_W===\"").unwrap();
+        assert!(BENCHMARK_CMD[ip..disk].contains("\necho\n"));
+    }
 }
