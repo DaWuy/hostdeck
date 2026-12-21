@@ -29,12 +29,15 @@ import {
   Info,
   GitBranch,
   HardDrive,
+  ChevronsLeft,
 } from "lucide-react";
 import { useAppStore } from "../../stores/appStore";
 import { useT } from "../../lib/i18n";
 import { api } from "../../lib/api";
 import { extractErrorMessage } from "../../lib/format";
 import type { ActiveSection, ServerRecord } from "../../lib/types";
+import { setSidebarCollapsed, useSidebarCollapsed } from "./sidebarCollapse";
+import { SidebarCompact } from "./SidebarCompact";
 
 interface NavItem {
   id: ActiveSection;
@@ -89,6 +92,7 @@ export const Sidebar: React.FC = () => {
 
   const [toolsOpen, setToolsOpen] = useState(false);
   const [connectingId, setConnectingId] = useState<string | null>(null);
+  const collapsed = useSidebarCollapsed(); // my-edition: icon-only mode
 
   const selectedDockerCount = selectedServerId
     ? dockerCountByServer[selectedServerId]
@@ -131,6 +135,17 @@ export const Sidebar: React.FC = () => {
       pushToast("error", extractErrorMessage(err));
     }
   };
+
+  if (collapsed) {
+    return (
+      <SidebarCompact
+        primaryItems={PRIMARY_ITEMS}
+        extraItems={EXTRA_TOOLS}
+        connectingId={connectingId}
+        onSelectServer={(srv) => void handleSelectServer(srv)}
+      />
+    );
+  }
 
   return (
     <aside className="flex h-full w-56 shrink-0 select-none flex-col border-r border-border bg-surface">
@@ -387,6 +402,17 @@ export const Sidebar: React.FC = () => {
             className="inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-lg px-2 font-mono-code text-[11px] font-medium text-muted transition-colors hover:bg-item-hover hover:text-foreground"
           >
             {lang.toUpperCase()}
+          </button>
+
+          {/* my-edition: collapse to icon-only */}
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed(true)}
+            title={lang === "vi" ? "Thu gọn menu (Ctrl+B)" : "Collapse sidebar (Ctrl+B)"}
+            aria-label={lang === "vi" ? "Thu gọn menu" : "Collapse sidebar"}
+            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted transition-colors hover:bg-item-hover hover:text-foreground"
+          >
+            <ChevronsLeft className="size-3.5" />
           </button>
         </div>
       </div>

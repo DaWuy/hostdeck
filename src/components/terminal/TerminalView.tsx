@@ -22,12 +22,15 @@ import {
   Unplug,
   CircleDot,
   FolderOpen,
+  GripVertical,
 } from "lucide-react";
 import { useAppStore } from "../../stores/appStore";
 import { useT } from "../../lib/i18n";
 import { api } from "../../lib/api";
 import { extractErrorMessage } from "../../lib/format";
 import type { TerminalClosedEvent, TerminalDataEvent } from "../../lib/types";
+import { useSnippetOrder } from "./useSnippetOrder";
+import { SplitResizer, splitTemplate, useSplitRatio } from "./SplitResizer";
 
 interface Props {
   visible: boolean;
@@ -62,6 +65,7 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
   const { t, lang } = useT();
 
   const selectedServer = servers.find((s) => s.id === selectedServerId) ?? null;
+  const snippetOrder = useSnippetOrder(snippets); // my-edition: drag-to-reorder rail
 
   const instancesRef = useRef<Map<string, XTermInstance>>(new Map());
   const containersRef = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -72,6 +76,7 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
   const lastAutoKeyRef = useRef<string>("");
   const [connecting, setConnecting] = useState(false);
   const [splitMode, setSplitMode] = useState<SplitMode>("single");
+  const { ratios: splitRatios, setRatio: setSplitRatio } = useSplitRatio(); // my-edition
   const [broadcastMode, setBroadcastMode] = useState(false);
   const broadcastRef = useRef(false);
   const tabsRef = useRef(terminalTabs);
@@ -408,7 +413,9 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
       pushToast("warning", lang === "vi" ? "Mở phiên Terminal trước." : "Open a terminal session first.");
       return;
     }
-    const matches = Array.from(command.matchAll(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g));
+    // my-edition: a variable must start with a letter or "_", so Go templates such as
+    // docker's {{.Names}} pass through untouched instead of being prompted for.
+    const matches = Array.from(command.matchAll(/\{\{\s*([a-zA-Z_][a-zA-Z0-9_.-]*)\s*\}\}/g));
     const uniqueVars = Array.from(new Set(matches.map((m) => m[1])));
     if (uniqueVars.length > 0) {
       const initVals: Record<string, string> = {};
@@ -712,11 +719,16 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
                       showEmptyOverlay ? "hidden" : ""
                     } ${
                       splitMode === "vertical" && visiblePaneIds.size > 1
-                        ? "grid-cols-2 divide-x divide-border"
+                        ? "divide-x divide-border"
                         : splitMode === "horizontal" && visiblePaneIds.size > 1
-                        ? "grid-rows-2 divide-y divide-border"
+                        ? "divide-y divide-border"
                         : "grid-cols-1"
                     }`}
+                    style={
+                      splitMode !== "single" && visiblePaneIds.size > 1
+                        ? splitTemplate(splitMode, splitRatios[splitMode])
+                        : undefined
+                    }
                   >
                     {terminalTabs.map((tab) => {
                       const isShown = visiblePaneIds.has(tab.sessionId);
@@ -751,6 +763,23 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
                     })}
                   </div>
                 )}
+
+                {/* my-edition: draggable split divider */}
+                {terminalTabs.length > 0 &&
+                  !showEmptyOverlay &&
+                  splitMode !== "single" &&
+                  visiblePaneIds.size > 1 && (
+                    <SplitResizer
+                      direction={splitMode}
+                      pct={splitRatios[splitMode]}
+                      onChange={(pct, persist) => setSplitRatio(splitMode, pct, persist)}
+                      title={
+                        lang === "vi"
+                          ? "Kéo để chỉnh kích thước · Bấm đúp để về 50/50"
+                          : "Drag to resize · Double-click to reset to 50/50"
+                      }
+                    />
+                  )}
 
                 {showEmptyOverlay && (
                   <div className="h-full flex items-center justify-center p-6">
@@ -819,16 +848,36 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
             </button>
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-1.5">
-            {snippets.map((snip) => (
+          <div
+            ref={snippetOrder.listRef}
+            className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-1.5"
+          >
+            {snippetOrder.sorted.map((snip, index) => (
               <div
                 key={snip.id}
+                data-snippet-row
                 onClick={() => void handleRunSnippet(snip.command)}
                 title={snip.command}
-                className="group px-3 py-2 rounded-md bg-surface-overlay hover:bg-secondary border border-[#252a38] flex items-center justify-between gap-2 cursor-pointer transition"
+                style={
+                  snippetOrder.dropSlot === index
+                    ? { boxShadow: "0 -2px 0 0 var(--primary)" }
+                    : snippetOrder.dropSlot === snippetOrder.sorted.length &&
+                        index === snippetOrder.sorted.length - 1
+                      ? { boxShadow: "0 2px 0 0 var(--primary)" }
+                      : undefined
+                }
+                className={`group px-3 py-2 rounded-md bg-surface-overlay hover:bg-secondary border border-[#252a38] flex items-center justify-between gap-2 cursor-pointer transition ${
+                  snippetOrder.draggingId === snip.id ? "opacity-50" : ""
+                }`}
               >
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#5b647a] group-hover:bg-blue-400 shrink-0" />
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    {...snippetOrder.handleProps(snip.id)}
+                    title={lang === "vi" ? "Kéo để sắp xếp" : "Drag to reorder"}
+                    className="-ml-1.5 p-0.5 shrink-0 cursor-grab active:cursor-grabbing touch-none text-[#5b647a] group-hover:text-foreground"
+                  >
+                    <GripVertical className="w-3 h-3" />
+                  </span>
                   <span className="text-xs text-foreground truncate">{snip.name}</span>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
