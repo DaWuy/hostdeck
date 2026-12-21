@@ -2894,9 +2894,15 @@ pub async fn vpn_overview(state: State<'_, AppState>, server_id: String) -> AppR
     ops::get_vpn_overview(&state.ssh_pool, &server_id).await
 }
 
+// my-edition: check this fork's signed releases instead of upstream's (see self_update.rs).
 #[tauri::command]
-pub async fn app_check_update() -> AppResult<AppUpdateInfo> {
-    ops::check_app_update().await
+pub async fn app_check_update(app: AppHandle) -> AppResult<AppUpdateInfo> {
+    crate::modules::self_update::check(&app).await
+}
+
+#[tauri::command]
+pub async fn app_install_update(app: AppHandle) -> AppResult<()> {
+    crate::modules::self_update::install(&app).await
 }
 
 #[tauri::command]

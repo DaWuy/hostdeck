@@ -15,6 +15,7 @@ pub mod ops;
 pub mod pm2;
 pub mod proxy;
 pub mod security;
+pub mod self_update;
 pub mod ssh_import;
 pub mod systemd;
 pub mod vault_ops;

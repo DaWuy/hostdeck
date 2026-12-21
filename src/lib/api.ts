@@ -651,6 +651,7 @@ export const api = {
   vpnOverview: (serverId: string) =>
     invoke<VpnOverview>("vpn_overview", { serverId }),
   appCheckUpdate: () => invoke<AppUpdateInfo>("app_check_update"),
+  appInstallUpdate: () => invoke<void>("app_install_update"),
   terminalAppendSessionLog: (serverName: string, chunk: string) =>
     invoke<string>("terminal_append_session_log", { serverName, chunk }),
   terminalOpenLogsDir: () => invoke<string>("terminal_open_logs_dir"),

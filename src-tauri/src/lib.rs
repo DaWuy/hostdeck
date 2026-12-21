@@ -46,6 +46,7 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let data_dir = app
                 .path()
@@ -311,6 +312,7 @@ pub fn run() {
             commands::caddy_save_config,
             commands::vpn_overview,
             commands::app_check_update,
+            commands::app_install_update,
             commands::terminal_append_session_log,
             commands::terminal_open_logs_dir,
             commands::backup_default_local_dir,

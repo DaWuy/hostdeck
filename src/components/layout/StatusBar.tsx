@@ -1,12 +1,22 @@
-import React, { useEffect } from "react";
-import { ArrowUpCircle } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { ArrowUpCircle, Loader2 } from "lucide-react";
 import { useAppStore } from "../../stores/appStore";
 import { useT } from "../../lib/i18n";
 import { api } from "../../lib/api";
+import { extractErrorMessage } from "../../lib/format";
 
 export const StatusBar: React.FC = () => {
-  const { servers, selectedServerId, appSettings, updateInfo, checkAppUpdate, safeMode } =
-    useAppStore();
+  const {
+    servers,
+    selectedServerId,
+    appSettings,
+    updateInfo,
+    checkAppUpdate,
+    safeMode,
+    askConfirm,
+    pushToast,
+  } = useAppStore();
+  const [installing, setInstalling] = useState(false);
   const { t, lang } = useT();
   const onlineCount = servers.filter((s) => s.connected).length;
   const active = servers.find((s) => s.id === selectedServerId) ?? null;
@@ -14,6 +24,31 @@ export const StatusBar: React.FC = () => {
   useEffect(() => {
     void checkAppUpdate();
   }, [checkAppUpdate]);
+
+  // my-edition: download + install the signed release in place, then the app restarts.
+  const handleInstallUpdate = async () => {
+    if (!updateInfo || installing) return;
+    const ok = await askConfirm({
+      title:
+        lang === "vi"
+          ? `Cập nhật lên v${updateInfo.latestVersion}?`
+          : `Update to v${updateInfo.latestVersion}?`,
+      message:
+        lang === "vi"
+          ? "Hostdeck sẽ tải bản mới, cài đè rồi tự mở lại. Các terminal và kết nối SSH đang mở sẽ bị đóng."
+          : "Hostdeck will download the new version, install it and restart. Open terminals and SSH sessions will close.",
+      confirmLabel: lang === "vi" ? "Cập nhật" : "Update",
+    });
+    if (!ok) return;
+    setInstalling(true);
+    pushToast("info", lang === "vi" ? "Đang tải bản cập nhật..." : "Downloading update...");
+    try {
+      await api.appInstallUpdate();
+    } catch (err) {
+      setInstalling(false);
+      pushToast("error", extractErrorMessage(err));
+    }
+  };
 
   return (
     <footer className="flex h-7 shrink-0 select-none items-center justify-between border-t border-border bg-surface px-4 text-[11px] tabular-nums text-muted lg:px-5">
@@ -46,10 +81,11 @@ export const StatusBar: React.FC = () => {
         {updateInfo?.hasUpdate && (
           <button
             type="button"
-            onClick={() => void api.openExternalUrl(updateInfo.releaseUrl).catch(() => {})}
-            className="inline-flex cursor-pointer items-center gap-1 rounded bg-primary-light px-1.5 py-0.5 text-[10px] font-medium text-primary hover:underline"
+            onClick={() => void handleInstallUpdate()}
+            disabled={installing}
+            className="inline-flex cursor-pointer items-center gap-1 rounded bg-primary-light px-1.5 py-0.5 text-[10px] font-medium text-primary hover:underline disabled:opacity-60"
           >
-            <ArrowUpCircle className="size-3" />
+            {installing ? <Loader2 className="size-3 animate-spin" /> : <ArrowUpCircle className="size-3" />}
             <span>
               {lang === "vi"
                 ? `Có bản v${updateInfo.latestVersion}`
@@ -63,7 +99,7 @@ export const StatusBar: React.FC = () => {
             {lang === "vi" ? "p" : "m"}
           </span>
         )}
-        <span>v1.2</span>
+        <span>v{updateInfo?.currentVersion ?? "1.2"}</span>
       </div>
     </footer>
   );
