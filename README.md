@@ -207,7 +207,7 @@ claude mcp add --transport http hostdeck http://127.0.0.1:39281/mcp --header "Au
 
 ## Storage & Security
 
-- **Data file**: `%APPDATA%\com.nodepilot.app\nodepilot.db`
+- **Data file**: `%APPDATA%\com.dawuy.hostdeck\nodepilot.db`
 - **Local encryption**: SSH passwords, private keys, DB connection passwords, runbook notes, MCP Bearer Token, and alert webhooks are encrypted with your master password and wiped from memory when locked.
 - **Host key verification**: TOFU (Trust On First Use) alerts you immediately if a server's SSH fingerprint changes.
 - **Auto-lock**: Locks the vault and closes active SSH sessions after inactivity (15 minutes by default, configurable in Settings).

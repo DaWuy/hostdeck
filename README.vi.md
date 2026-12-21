@@ -207,7 +207,7 @@ claude mcp add --transport http hostdeck http://127.0.0.1:39281/mcp --header "Au
 
 ## Lưu trữ & Bảo mật
 
-- **Vị trí lưu dữ liệu**: `%APPDATA%\com.nodepilot.app\nodepilot.db`
+- **Vị trí lưu dữ liệu**: `%APPDATA%\com.dawuy.hostdeck\nodepilot.db`
 - **Mã hóa cục bộ**: Mật khẩu SSH, private key, mật khẩu DB, ghi chú VPS, token MCP và webhook cảnh báo được mã hóa bằng mật khẩu chủ trên máy, tự xóa khỏi bộ nhớ khi khóa két.
 - **Cảnh báo đổi Host Key**: Kiểm tra fingerprint SSH theo cơ chế TOFU, cảnh báo ngay nếu khóa máy chủ thay đổi bất thường.
 - **Tự động khóa**: Khóa két và đóng phiên SSH sau thời gian không thao tác (mặc định 15 phút, tùy chỉnh hoặc tắt trong Cài đặt).

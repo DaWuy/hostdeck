@@ -246,8 +246,8 @@ export const AboutView: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-4 py-3 text-xs text-muted">
           <span>
             {lang === "vi"
-              ? "Dữ liệu lưu cục bộ tại %APPDATA%\\com.nodepilot.app\\nodepilot.db · Không gửi telemetry."
-              : "Data stored locally at %APPDATA%\\com.nodepilot.app\\nodepilot.db · No telemetry."}
+              ? "Dữ liệu lưu cục bộ tại %APPDATA%\\com.dawuy.hostdeck\\nodepilot.db · Không gửi telemetry."
+              : "Data stored locally at %APPDATA%\\com.dawuy.hostdeck\\nodepilot.db · No telemetry."}
           </span>
           <span className="font-mono-code text-[11px] text-foreground">v{APP_VERSION}</span>
         </div>
