@@ -20,23 +20,31 @@ Desktop Linux VPS manager. Runs locally with no cloud sync and no required serve
 - **Supported VPS**: Any Linux server (Ubuntu, Debian, CentOS, Rocky, AlmaLinux, Alpine, etc.) accessible over SSH (Password, Private Key, Ed25519, or ProxyJump/Bastion).
 - **UI**: English / Vietnamese, Dark / Light theme, one-click Hide IP toggle for screenshots, and Production Safe Mode (Read-only lock).
 
-## Feature Summary
+## Features
 
-| Category | Available Features |
-| --- | --- |
-| **Monitoring & Processes** | Agentless SSH metrics (total & per-core CPU, RAM/Cache/Swap, disk, network RX/TX), history charts (15m / 1h / 6h / 24h), process search & `SIGTERM`/`SIGKILL` manager. |
-| **SSH Terminal** | Multi-tab shell with auto-switch on server click, horizontal/vertical split, search, parameterized snippets (`{{var}}`), session log recording, and multi-VPS broadcast / batch exec. |
-| **SFTP & File Editor** | Dual-pane local/VPS browser with editable path bars, drag-and-drop upload, `.env` masked table editor, remote `grep` search, local-to-VPS folder sync, extract/compress (`.zip`/`.tar.gz`), cross-VPS file diff, and Time Machine rollback. |
-| **Database Studio** | MySQL / MariaDB, PostgreSQL & Redis browser over SSH (host or Docker), auto-detect running DBs, encrypted saved profiles, paginated/sortable Data Grid, inline cell edit, JSON Row Inspector, Structure/Indexes/DDL, SQL Console with history, CSV/JSON/SQL dump export. |
-| **Docker & Compose** | Container controls (start, stop, restart, remove, stats), images, volumes, networks, Compose stacks, live log filter, inline `exec`, and container shell. |
-| **Proxy, Tunnel & VPN** | Cloudflare Tunnel (`cloudflared` token/config/Docker, POPs, routes, logs), Nginx reverse proxy (`nginx -t` + rollback) & Let's Encrypt SSL, Caddy (`Caddyfile` validate & reload), Tailscale & WireGuard status. |
-| **Services & Multi-Log** | PM2 app manager (`reload`, `restart`, `stop`, `start`, `flush`, logs), Systemd unit control & `journalctl`, plus dual-pane side-by-side Multi-Log tail (`journalctl`, PM2, Docker, `cloudflared`). |
-| **Deploy, Uptime & Notes** | One-click Git Deploy (`pull` + build + reload), HTTP/SSL Uptime checker, and encrypted per-server runbook notes. |
-| **Local PC Backups** | Backup MySQL, PostgreSQL, MongoDB (host or Docker) and folders (`tar.gz`), automatically pull archives to a local folder on your PC with auto-prune, and restore directly from local backup files. |
-| **Security & Firewall** | UFW rules with 60s anti-lockout auto-rollback, Active Connections (DDoS IP aggregator + 1-click UFW block), Fail2ban jails, Linux Users & `authorized_keys` editor, `last` login history, and SSHD hardening (`sshd -t`). |
-| **Ports, Cron & Playbooks** | Listening port scanner (`ss -tulpn`), 1-click SSH Local Port Forwarding (MySQL/Postgres/Redis/MongoDB), `crontab` editor, package updates, disk analyzer (`du`), hostname/timezone/swap, and built-in playbooks. |
-| **Local MCP Server** | Built-in HTTP MCP server for Cursor, Antigravity & Claude (14 read-only / 17 total tools incl. `db_query_readonly`), `Ask each` approval dialog, wildcard Auto-Approve rules, Command Guard, and Time Machine rollback. |
-| **Vault & Safety** | Encrypted local SQLite vault, TOFU host key check, Production Safe Mode toggle, auto-lock, `.npvault` export/import, System Tray mode, and GitHub Releases update check. |
+| Feature | Status | Details |
+| --- | :---: | --- |
+| **SSH Vault & Import** | ✅ | Password, Private Key, Ed25519, ProxyJump/Bastion, `~/.ssh/config` import, TOFU host key check |
+| **Monitoring & History Charts** | ✅ | Agentless CPU, RAM, Disk, Network RX/TX with 15m / 1h / 6h / 24h history |
+| **Process Manager** | ✅ | Search/filter live processes and send `SIGTERM` / `SIGKILL` |
+| **Multi-Tab SSH Terminal** | ✅ | Auto-switch on server click, horizontal/vertical split, `{{var}}` snippets, session log recording |
+| **Multi-VPS Broadcast & Batch** | ✅ | Run commands across multiple servers simultaneously |
+| **Dual-Pane SFTP & Editor** | ✅ | Editable Local & VPS path bars, drag-and-drop upload, `chmod`, extract/compress, Time Machine rollback |
+| **`.env` Editor, Grep, Sync & Diff** | ✅ | Masked `.env` table, remote `grep`, Local → VPS folder sync, cross-VPS file diff |
+| **Database Studio** | ✅ | MySQL/MariaDB, PostgreSQL & Redis (host/Docker), auto-detect, Data Grid, inline edit, DDL, SQL Console, CSV/JSON/SQL dump |
+| **Docker & Compose** | ✅ | Containers, Images, Volumes, Networks, Compose stacks, live logs, `exec` & container shell |
+| **Cloudflare Tunnel** | ✅ | `cloudflared` (Token / `config.yml` / Docker), Edge POPs, ingress routes & logs |
+| **Nginx, Caddy & SSL** | ✅ | Reverse proxy (`nginx -t` + rollback), Let's Encrypt Certbot, `Caddyfile` validate & reload |
+| **Tailscale & WireGuard** | ✅ | Mesh peer status, interfaces & handshake inspection |
+| **PM2, Systemd & Multi-Log** | ✅ | PM2 controls & logs, systemd units, side-by-side dual-pane log tail (`journalctl`/PM2/Docker/`cloudflared`) |
+| **Git Deploy, Uptime & Notes** | ✅ | 1-click Git deploy, HTTP/SSL expiry monitor, encrypted per-server runbook notes |
+| **Local PC Backups & Restore** | ✅ | Auto-pull MySQL/PostgreSQL/MongoDB & folder backups straight to a local PC folder + direct restore |
+| **UFW Firewall & Active Connections** | ✅ | 60s anti-lockout auto-rollback, top-IP connection aggregator (DDoS) & 1-click UFW block |
+| **Fail2ban, Users & SSHD Hardening** | ✅ | Ban/unban IPs, Linux users, `authorized_keys` editor, `last` login log, SSHD config (`sshd -t`) |
+| **Open Ports & SSH Port Forwarding** | ✅ | Listening port scan (`ss -tulpn`) & 1-click local tunnel presets for DBs |
+| **Cron, Packages & Playbooks** | ✅ | `crontab` editor, `apt`/`dnf`/`yum`/`apk` updates, disk analyzer (`du`), hostname/timezone/swap, playbooks |
+| **Local MCP Server** | ✅ | 17 tools for Cursor / Antigravity / Claude (`db_query_readonly`), approval modal, wildcard Auto-Approve & Command Guard |
+| **Privacy & Safety Controls** | ✅ | Production Safe Mode (Read-only lock), Hide IP toggle, auto-lock, `.npvault` export/import, System Tray, update check |
 
 ## How It Works
 

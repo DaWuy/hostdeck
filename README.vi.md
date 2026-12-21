@@ -20,23 +20,31 @@
 - **VPS hỗ trợ**: Mọi máy chủ Linux (Ubuntu, Debian, CentOS, Rocky, AlmaLinux, Alpine...) kết nối qua SSH (Password, Private Key, Ed25519 hoặc ProxyJump/Bastion).
 - **Giao diện**: Tiếng Việt / English, chế độ Tối / Sáng, nút che IP khi chụp màn hình và chế độ **Safe Mode (Chỉ đọc)** khóa thao tác nguy hiểm.
 
-## Bảng tính năng đã có
+## Bảng tính năng
 
-| Nhóm chức năng | Tính năng chi tiết |
-| --- | --- |
-| **Giám sát & Tiến trình** | Đọc thông số qua SSH không cần agent (CPU tổng & từng core, RAM/Cache/Swap, ổ đĩa, mạng RX/TX), biểu đồ lịch sử (15m / 1h / 6h / 24h), lọc và dừng tiến trình (`SIGTERM` / `SIGKILL`). |
-| **Terminal SSH** | Đa tab tự chuyển (hoặc tự mở) shell khi bấm đổi VPS, chia đôi ngang/dọc, tìm kiếm, lệnh mẫu có biến `{{var}}`, ghi log phiên về máy và chạy lệnh đồng loạt nhiều VPS (Broadcast / Batch). |
-| **SFTP & Sửa tệp** | Duyệt 2 khung Máy tính / VPS có ô nhập đường dẫn trực tiếp, kéo thả tệp/thư mục, trình sửa bảng `.env` che giá trị, tìm chữ (`grep`), đồng bộ thư mục Máy → VPS, giải nén/nén (`.zip`/`.tar.gz`), so sánh tệp giữa 2 VPS và Time Machine khôi phục bản cũ. |
-| **Database Studio** | Quản trị MySQL / MariaDB, PostgreSQL và Redis qua SSH (cả trên host và Docker), tự quét DB đang chạy, lưu kết nối mã hóa, lưới dữ liệu phân trang/sắp xếp/lọc, sửa trực tiếp ô, xem chi tiết dòng JSON, xem Cấu trúc/Index/DDL, SQL Console có lịch sử và xuất CSV/JSON/SQL dump. |
-| **Docker & Compose** | Quản lý Containers (Start, Stop, Restart, Remove, CPU/RAM), Images, Volumes, Networks, Compose Stacks, xem & lọc log, chạy `exec` và mở shell container. |
-| **Proxy, Tunnel & VPN** | Cloudflare Tunnel (`cloudflared` Token / `config.yml` / Docker, Edge POP, Ingress Routes, log), Nginx reverse proxy (`nginx -t` + rollback) & SSL Certbot, Caddy (`Caddyfile` kiểm tra & reload), trạng thái Tailscale & WireGuard. |
-| **Dịch vụ & Gộp Log** | Quản lý ứng dụng PM2 (`reload`, `restart`, `stop`, `start`, `flush`, log), quản lý Systemd & `journalctl`, kèm chế độ **Gộp Log** xem song song 2 nguồn (`journalctl`, PM2, Docker, `cloudflared`). |
-| **Deploy, Uptime & Ghi chú** | Git Deploy 1 chạm (`pull` + build + reload), kiểm tra Uptime HTTP & hạn SSL, ghi chú vận hành (Runbook) riêng cho từng VPS được mã hóa trong két. |
-| **Sao lưu về máy (Local)** | Sao lưu MySQL, PostgreSQL, MongoDB (host hoặc Docker) và thư mục (`tar.gz`), tự động tải thẳng về thư mục trên máy tính theo từng VPS (tự dọn bản cũ), và khôi phục trực tiếp từ tệp trên máy. |
-| **Tường lửa & Bảo mật** | Luật UFW có tự hoàn tác sau 60 giây chống khóa SSH, gom IP kết nối nhiều (**Kết nối / DDoS** + chặn UFW 1 chạm), Fail2ban, quản lý User Linux & `authorized_keys`, lịch sử đăng nhập `last` và cấu hình SSHD có kiểm tra `sshd -t`. |
-| **Cổng mở, Cron & Công thức** | Quét cổng mở (`ss -tulpn`), mở SSH Local Port Forward 1 chạm (MySQL/Postgres/Redis/MongoDB), sửa `crontab`, kiểm tra cập nhật gói, phân tích dung lượng (`du`), đổi hostname/timezone/swap và bộ công thức cài đặt nhanh. |
-| **MCP Server cục bộ** | Tích hợp sẵn MCP Server cho Cursor, Antigravity & Claude (14 tool chỉ đọc / 17 tool đầy đủ gồm `db_query_readonly`), hộp thoại duyệt lệnh, **Quy tắc tự duyệt** theo wildcard, Command Guard và Time Machine Rollback. |
-| **Két mã hóa & An toàn** | Lưu cục bộ trong SQLite mã hóa bằng mật khẩu chủ, xác thực host key TOFU, chế độ **Safe Mode**, tự khóa khi rảnh, xuất/nhập két `.npvault`, thu gọn xuống System Tray và tự kiểm tra bản cập nhật mới. |
+| Tính năng | Trạng thái | Chi tiết |
+| --- | :---: | --- |
+| **Quản lý VPS & Nhập SSH** | ✅ | Password, Private Key, Ed25519, ProxyJump/Bastion, nhập `~/.ssh/config`, kiểm tra host key TOFU |
+| **Giám sát & Biểu đồ lịch sử** | ✅ | Đọc trực tiếp qua SSH không cần agent (CPU, RAM, ổ đĩa, mạng RX/TX), lịch sử 15m / 1h / 6h / 24h |
+| **Quản lý tiến trình** | ✅ | Lọc tiến trình đang chạy và dừng bằng `SIGTERM` / `SIGKILL` |
+| **Terminal SSH đa tab** | ✅ | Tự chuyển/mở shell khi bấm chọn VPS, chia đôi màn hình, lệnh mẫu `{{var}}`, ghi log phiên về máy |
+| **Chạy lệnh nhiều VPS** | ✅ | Gửi lệnh đồng loạt tới nhiều máy chủ cùng lúc (Broadcast / Batch) |
+| **SFTP 2 khung & Sửa tệp** | ✅ | Ô nhập đường dẫn Máy/VPS trực tiếp, kéo thả tải lên, `chmod`, giải nén/nén, Time Machine khôi phục |
+| **Sửa `.env`, Grep, Sync & Diff** | ✅ | Bảng sửa `.env` che giá trị, tìm chữ (`grep`), đồng bộ thư mục Máy → VPS, so sánh tệp 2 VPS |
+| **Database Studio** | ✅ | MySQL/MariaDB, PostgreSQL & Redis (host/Docker), tự quét DB, lưới dữ liệu, sửa ô, DDL/Index, SQL Console, xuất CSV/JSON/SQL |
+| **Docker & Compose** | ✅ | Containers, Images, Volumes, Networks, Compose stacks, xem log, `exec` và mở shell container |
+| **Cloudflare Tunnel** | ✅ | `cloudflared` (Token / `config.yml` / Docker), Edge POP, Ingress Routes & xem log |
+| **Nginx, Caddy & SSL** | ✅ | Reverse proxy (`nginx -t` + rollback), SSL Certbot, sửa & kiểm tra `Caddyfile` kèm reload |
+| **Tailscale & WireGuard** | ✅ | Xem trạng thái node VPN, interface và kết nối |
+| **PM2, Systemd & Gộp Log** | ✅ | Quản lý PM2 & log, dịch vụ systemd, xem song song 2 nguồn log (`journalctl`/PM2/Docker/`cloudflared`) |
+| **Git Deploy, Uptime & Ghi chú** | ✅ | Git Deploy 1 chạm, theo dõi Uptime HTTP & hạn SSL, ghi chú vận hành mã hóa theo từng VPS |
+| **Sao lưu về máy tính (Local)** | ✅ | Tự tải bản sao lưu DB (MySQL/PostgreSQL/MongoDB) & thư mục về máy tính + khôi phục trực tiếp từ máy |
+| **Tường lửa UFW & Kết nối DDoS** | ✅ | Tự hoàn tác sau 60s chống khóa SSH, gom IP kết nối nhiều & chặn UFW 1 chạm |
+| **Fail2ban, User & SSHD** | ✅ | Chặn/gỡ IP Fail2ban, quản lý User Linux, sửa `authorized_keys`, lịch sử `last`, cứng hóa SSHD (`sshd -t`) |
+| **Cổng mở & SSH Port Forward** | ✅ | Quét cổng mở (`ss -tulpn`) & mở Local Port Forward 1 chạm cho DB |
+| **Cron, Gói cập nhật & Công thức** | ✅ | Sửa `crontab`, kiểm tra bản vá `apt`/`dnf`/`yum`/`apk`, phân tích ổ đĩa (`du`), swap/timezone, playbooks |
+| **MCP Server cục bộ** | ✅ | 17 tool cho Cursor / Antigravity / Claude (`db_query_readonly`), duyệt lệnh, Quy tắc tự duyệt & Command Guard |
+| **Bảo mật & An toàn vận hành** | ✅ | Safe Mode (Chỉ đọc), nút che IP, tự khóa két, xuất/nhập `.npvault`, System Tray, kiểm tra cập nhật |
 
 ## Sơ đồ hoạt động
 
