@@ -10,10 +10,13 @@ import {
   GitFork,
   Github,
   LifeBuoy,
+  Loader2,
   MessageCircle,
   User,
 } from "lucide-react";
 import { api } from "../../lib/api";
+import { extractErrorMessage } from "../../lib/format";
+import { confirmAndInstallUpdate } from "../../lib/selfUpdate";
 import { useAppStore } from "../../stores/appStore";
 import { ProductMark } from "../product-brand/ProductMark";
 
@@ -28,7 +31,8 @@ const UPSTREAM_AUTHOR = "Thiệu Trung Kiên";
 const UPSTREAM_REPO_URL = "https://github.com/ttkienn/hostdeck";
 
 export const AboutView: React.FC = () => {
-  const { lang, pushToast } = useAppStore();
+  const { lang, pushToast, askConfirm } = useAppStore();
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [appVersion, setAppVersion] = useState("");
 
@@ -43,6 +47,33 @@ export const AboutView: React.FC = () => {
       await api.openExternalUrl(url);
     } catch {
       window.open(url, "_blank", "noopener,noreferrer");
+    }
+  };
+
+  // my-edition: check this fork's releases in-app instead of opening the releases page.
+  const handleCheckUpdate = async () => {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    try {
+      const info = await api.appCheckUpdate();
+      useAppStore.setState({ updateInfo: info });
+      if (!info.hasUpdate) {
+        pushToast(
+          "success",
+          lang === "vi"
+            ? `Bạn đang dùng bản mới nhất (v${info.currentVersion}).`
+            : `You're on the latest version (v${info.currentVersion}).`
+        );
+        return;
+      }
+      await confirmAndInstallUpdate(info, { lang, askConfirm, pushToast });
+    } catch (err) {
+      pushToast(
+        "error",
+        `${lang === "vi" ? "Không kiểm tra được bản cập nhật" : "Update check failed"}: ${extractErrorMessage(err)}`
+      );
+    } finally {
+      setCheckingUpdate(false);
     }
   };
 
@@ -87,9 +118,16 @@ export const AboutView: React.FC = () => {
     {
       key: "releases",
       title: lang === "vi" ? "Kiểm tra bản cập nhật mới" : "Check for New Releases",
-      sub: "github.com/DaWuy/hostdeck/releases",
+      sub: checkingUpdate
+        ? lang === "vi"
+          ? "Đang kiểm tra..."
+          : "Checking..."
+        : lang === "vi"
+          ? `Đang dùng v${appVersion} · bấm để kiểm tra`
+          : `On v${appVersion} · click to check`,
       url: RELEASES_URL,
-      icon: Download,
+      action: handleCheckUpdate,
+      icon: checkingUpdate ? Loader2 : Download,
     },
     {
       key: "docs",
@@ -245,11 +283,15 @@ export const AboutView: React.FC = () => {
                   <button
                     key={item.key}
                     type="button"
-                    onClick={() => void openUrl(item.url)}
+                    onClick={() => void ("action" in item && item.action ? item.action() : openUrl(item.url))}
                     className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg bg-background px-3 py-2.5 text-left transition-colors hover:bg-item-hover"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <Icon className="size-4 shrink-0 text-muted" />
+                      <Icon
+                        className={`size-4 shrink-0 text-muted ${
+                          item.key === "releases" && checkingUpdate ? "animate-spin" : ""
+                        }`}
+                      />
                       <div className="min-w-0">
                         <div className="text-xs font-medium text-foreground">{item.title}</div>
                         <div className="truncate font-mono-code text-[11px] text-muted">

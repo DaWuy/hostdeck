@@ -2,8 +2,7 @@ import React, { useEffect, useState } from "react";
 import { ArrowUpCircle, Loader2 } from "lucide-react";
 import { useAppStore } from "../../stores/appStore";
 import { useT } from "../../lib/i18n";
-import { api } from "../../lib/api";
-import { extractErrorMessage } from "../../lib/format";
+import { confirmAndInstallUpdate } from "../../lib/selfUpdate";
 
 export const StatusBar: React.FC = () => {
   const {
@@ -28,26 +27,13 @@ export const StatusBar: React.FC = () => {
   // my-edition: download + install the signed release in place, then the app restarts.
   const handleInstallUpdate = async () => {
     if (!updateInfo || installing) return;
-    const ok = await askConfirm({
-      title:
-        lang === "vi"
-          ? `Cập nhật lên v${updateInfo.latestVersion}?`
-          : `Update to v${updateInfo.latestVersion}?`,
-      message:
-        lang === "vi"
-          ? "Hostdeck sẽ tải bản mới, cài đè rồi tự mở lại. Các terminal và kết nối SSH đang mở sẽ bị đóng."
-          : "Hostdeck will download the new version, install it and restart. Open terminals and SSH sessions will close.",
-      confirmLabel: lang === "vi" ? "Cập nhật" : "Update",
+    const started = await confirmAndInstallUpdate(updateInfo, {
+      lang,
+      askConfirm,
+      pushToast,
+      onStart: () => setInstalling(true),
     });
-    if (!ok) return;
-    setInstalling(true);
-    pushToast("info", lang === "vi" ? "Đang tải bản cập nhật..." : "Downloading update...");
-    try {
-      await api.appInstallUpdate();
-    } catch (err) {
-      setInstalling(false);
-      pushToast("error", extractErrorMessage(err));
-    }
+    if (!started) setInstalling(false);
   };
 
   return (
