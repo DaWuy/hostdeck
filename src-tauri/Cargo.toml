@@ -1,6 +1,6 @@
 [package]
 name = "nodepilot"
-version = "1.2.2"
+version = "1.2.3"
 description = "Hostdeck - Linux VPS manager"
 authors = ["Thiệu Trung Kiên"]
 edition = "2021"
