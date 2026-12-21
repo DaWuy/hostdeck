@@ -50,7 +50,7 @@ pub fn run() {
             app.manage(AppState {
                 db: Arc::new(db),
                 vault: Arc::new(VaultState::default()),
-                ssh_pool: Arc::new(SshPool::default()),
+                ssh_pool: Arc::new(SshPool::new_locked()),
                 terminals: TerminalManager::default(),
                 tunnels: Arc::new(TunnelManager::default()),
                 monitor: Arc::new(MonitorCache::default()),
@@ -763,6 +763,7 @@ mod integration_tests {
                 default_ssh_timeout_secs: 20,
                 confirm_dangerous_commands: true,
                 minimize_to_tray: false,
+                auto_connect_on_unlock: false,
             })
             .expect("save app settings");
         assert_eq!(saved_prefs.auto_lock_mins, 30);

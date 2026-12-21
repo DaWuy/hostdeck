@@ -312,6 +312,11 @@ impl Database {
             "ALTER TABLE app_settings ADD COLUMN minimize_to_tray INTEGER NOT NULL DEFAULT 0",
             [],
         );
+        let settings_columns: Vec<String> = conn.prepare("PRAGMA table_info(app_settings)")?
+            .query_map([], |row| row.get(1))?.collect::<Result<_, _>>()?;
+        if !settings_columns.iter().any(|name| name == "auto_connect_on_unlock") {
+            conn.execute("ALTER TABLE app_settings ADD COLUMN auto_connect_on_unlock INTEGER NOT NULL DEFAULT 0", [])?;
+        }
         let _ = conn.execute(
             "ALTER TABLE backup_jobs ADD COLUMN local_dir TEXT NOT NULL DEFAULT ''",
             [],
@@ -1633,7 +1638,7 @@ impl Database {
         let row: Option<AppSettings> = conn
             .query_row(
                 "SELECT auto_lock_mins, default_monitor_interval_secs, terminal_font_size,
-                        default_ssh_timeout_secs, confirm_dangerous_commands, minimize_to_tray
+                        default_ssh_timeout_secs, confirm_dangerous_commands, minimize_to_tray, auto_connect_on_unlock
                  FROM app_settings WHERE id = 1",
                 [],
                 |r| {
@@ -1644,6 +1649,7 @@ impl Database {
                         default_ssh_timeout_secs: r.get::<_, u32>(3)?,
                         confirm_dangerous_commands: r.get::<_, i64>(4)? != 0,
                         minimize_to_tray: r.get::<_, i64>(5).unwrap_or(0) != 0,
+                        auto_connect_on_unlock: r.get::<_, bool>(6)?,
                     })
                 },
             )
@@ -1659,25 +1665,28 @@ impl Database {
             default_ssh_timeout_secs: settings.default_ssh_timeout_secs.clamp(5, 120),
             confirm_dangerous_commands: settings.confirm_dangerous_commands,
             minimize_to_tray: settings.minimize_to_tray,
+            auto_connect_on_unlock: settings.auto_connect_on_unlock,
         };
         let conn = self.conn.lock().map_err(|_| AppError::Db("DB lock poisoned".into()))?;
         conn.execute(
-            "INSERT INTO app_settings (id, auto_lock_mins, default_monitor_interval_secs, terminal_font_size, default_ssh_timeout_secs, confirm_dangerous_commands, minimize_to_tray)
-             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO app_settings (id, auto_lock_mins, default_monitor_interval_secs, terminal_font_size, default_ssh_timeout_secs, confirm_dangerous_commands, minimize_to_tray, auto_connect_on_unlock)
+             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(id) DO UPDATE SET
                 auto_lock_mins = excluded.auto_lock_mins,
                 default_monitor_interval_secs = excluded.default_monitor_interval_secs,
                 terminal_font_size = excluded.terminal_font_size,
                 default_ssh_timeout_secs = excluded.default_ssh_timeout_secs,
                 confirm_dangerous_commands = excluded.confirm_dangerous_commands,
-                minimize_to_tray = excluded.minimize_to_tray",
+                minimize_to_tray = excluded.minimize_to_tray,
+                auto_connect_on_unlock = excluded.auto_connect_on_unlock",
             params![
                 clamped.auto_lock_mins,
                 clamped.default_monitor_interval_secs,
                 clamped.terminal_font_size,
                 clamped.default_ssh_timeout_secs,
                 if clamped.confirm_dangerous_commands { 1i64 } else { 0i64 },
-                if clamped.minimize_to_tray { 1i64 } else { 0i64 }
+                if clamped.minimize_to_tray { 1i64 } else { 0i64 },
+                clamped.auto_connect_on_unlock
             ],
         )?;
         Ok(clamped)

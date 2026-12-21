@@ -844,6 +844,7 @@ export interface AppSettings {
   defaultSshTimeoutSecs: number;
   confirmDangerousCommands: boolean;
   minimizeToTray?: boolean;
+  autoConnectOnUnlock?: boolean;
 }
 
 export interface StorageStats {
