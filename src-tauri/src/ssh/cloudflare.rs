@@ -12,6 +12,24 @@ use tokio::task::JoinHandle;
 
 use crate::error::{AppError, AppResult};
 
+pub fn validate_executable(executable: Option<&str>) -> AppResult<&str> {
+    let exe = executable
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .unwrap_or("cloudflared");
+    let basename = exe
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !matches!(basename.as_str(), "cloudflared" | "cloudflared.exe") {
+        return Err(AppError::InvalidInput(
+            "Cloudflared executable path must point to 'cloudflared' or 'cloudflared.exe'.".into(),
+        ));
+    }
+    Ok(exe)
+}
+
 pub fn validate_config(enabled: bool, hostname: &str, jump: Option<&str>) -> AppResult<()> {
     if !enabled {
         return Ok(());
@@ -86,10 +104,7 @@ pub struct CloudflareStream {
 impl CloudflareStream {
     pub fn spawn(hostname: &str, executable: Option<&str>) -> AppResult<(Self, CloudflareAttempt)> {
         validate_config(true, hostname, None)?;
-        let executable = executable
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
-            .unwrap_or("cloudflared");
+        let executable = validate_executable(executable)?;
         let mut command = Command::new(executable);
         // Separate arguments, never a shell command or arbitrary ProxyCommand.
         command.args(["access", "ssh", "--hostname", hostname.trim()]);
@@ -212,11 +227,27 @@ mod tests {
         assert!(validate_config(false, "127.0.0.1", Some("jump")).is_ok());
     }
 
+    #[test]
+    fn rejects_non_cloudflared_executables() {
+        assert_eq!(validate_executable(None).unwrap(), "cloudflared");
+        assert_eq!(
+            validate_executable(Some(r"C:\Program Files\cloudflared\cloudflared.exe")).unwrap(),
+            r"C:\Program Files\cloudflared\cloudflared.exe"
+        );
+        assert_eq!(
+            validate_executable(Some("/usr/local/bin/cloudflared")).unwrap(),
+            "/usr/local/bin/cloudflared"
+        );
+        for bad in ["powershell.exe", "cmd.exe", "/bin/sh", "C:\\evil\\helper.exe"] {
+            assert!(validate_executable(Some(bad)).is_err(), "{bad}");
+        }
+    }
+
     #[tokio::test]
     async fn reports_missing_helper() {
         assert!(CloudflareStream::spawn(
             "ssh.example.com",
-            Some("hostdeck-nonexistent-cloudflared.exe")
+            Some(r"C:\hostdeck-nonexistent-dir\cloudflared.exe")
         )
         .is_err());
     }

@@ -40,16 +40,21 @@ export const ServerFormModal: React.FC<Props> = ({ initial, onClose }) => {
   const [error, setError] = useState<string | null>(null);
   const [sshPaste, setSshPaste] = useState("");
 
+  const isWindows =
+    typeof navigator !== "undefined" &&
+    /Win/i.test(navigator.platform || navigator.userAgent);
+  const cloudflaredBinName = isWindows ? "cloudflared.exe" : "cloudflared";
+
   const handleChooseCloudflared = async () => {
     setChoosingCloudflared(true);
     setError(null);
     try {
       const selected = await openFileDialog({
-        title: lang === "vi" ? "Chọn cloudflared.exe" : "Choose cloudflared.exe",
+        title: lang === "vi" ? `Chọn ${cloudflaredBinName}` : `Choose ${cloudflaredBinName}`,
         multiple: false,
         directory: false,
         defaultPath: cloudflaredPath.trim() || undefined,
-        filters: [{ name: "Windows executable", extensions: ["exe"] }],
+        ...(isWindows ? { filters: [{ name: "cloudflared", extensions: ["exe"] }] } : {}),
       });
       if (typeof selected === "string") setCloudflaredPath(selected);
     } catch (err) {
@@ -269,10 +274,10 @@ export const ServerFormModal: React.FC<Props> = ({ initial, onClose }) => {
                 </label>
                 <div className="flex items-center gap-2">
                   <input
-                    aria-label={lang === "vi" ? "Đường dẫn cloudflared.exe" : "cloudflared.exe path"}
+                    aria-label={lang === "vi" ? `Đường dẫn ${cloudflaredBinName}` : `${cloudflaredBinName} path`}
                     value={cloudflaredPath}
                     onChange={(e) => setCloudflaredPath(e.target.value)}
-                    placeholder={lang === "vi" ? "Chọn file cloudflared.exe…" : "Choose cloudflared.exe…"}
+                    placeholder={lang === "vi" ? `Chọn file ${cloudflaredBinName} (tùy chọn)…` : `Choose ${cloudflaredBinName} (optional)…`}
                     className={`${inputCls} min-w-0 flex-1`}
                   />
                   <button

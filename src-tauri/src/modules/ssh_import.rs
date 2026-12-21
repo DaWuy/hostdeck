@@ -173,8 +173,15 @@ pub fn parse_ssh_config(content: &str) -> Vec<SshConfigCandidate> {
         };
         let key = key.to_ascii_lowercase();
         let value = value.trim().trim_start_matches('=').trim();
-        if matches!(key.as_str(), "include" | "match") {
-            complex_config = true;
+        if key == "include" {
+            // Common tools (Docker Desktop, OrbStack, Colima) prepend `Include ~/.ssh/config.d/*`.
+            // Do not block unrelated explicit Host blocks in the main config.
+            continue;
+        }
+        if key == "match" {
+            flush(&mut aliases, &mut values, &mut results, &mut complex_config);
+            aliases.clear();
+            continue;
         }
         if key == "host" {
             flush(&mut aliases, &mut values, &mut results, &mut complex_config);
@@ -379,7 +386,6 @@ mod tests {
     fn does_not_silently_ignore_inherited_or_external_proxy_settings() {
         for config in [
             "Host *\n ProxyCommand cloudflared access ssh --hostname %h\nHost actual\n HostName ssh.example.com",
-            "Include ~/.ssh/other-config\nHost actual\n HostName ssh.example.com",
             "Host actual\n HostName ssh.example.com\nMatch user root\n ProxyJump bastion",
         ] {
             let candidates = parse_ssh_config(config);
@@ -387,6 +393,14 @@ mod tests {
             assert!(candidates[0].unsupported_proxy);
             assert!(prepare_import(candidates[0].clone(), "Imported").is_err());
         }
+        // Unrelated Include lines (e.g. Docker Desktop / OrbStack) must not block normal hosts.
+        let with_include = parse_ssh_config(
+            "Include ~/.ssh/config.d/*\nHost actual\n HostName ssh.example.com\n User ubuntu",
+        );
+        assert_eq!(with_include.len(), 1);
+        assert!(!with_include[0].unsupported_proxy);
+        assert!(prepare_import(with_include[0].clone(), "Imported").is_ok());
+
         assert!(parse_ssh_command("ssh -Jbastion root@host").is_err());
         assert!(parse_ssh_command("ssh -oProxyCommand=other root@host").is_err());
         assert!(parse_ssh_command("ssh -Fother-config root@host").is_err());

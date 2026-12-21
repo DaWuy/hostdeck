@@ -492,6 +492,9 @@ impl Database {
             ));
         }
         crate::ssh::cloudflare::validate_config(input.cloudflare_tunnel, &input.host, input.jump_server_id.as_deref())?;
+        if input.cloudflare_tunnel {
+            crate::ssh::cloudflare::validate_executable(input.cloudflared_path.as_deref())?;
+        }
         let now = Utc::now().timestamp();
         let tags_json = serde_json::to_string(&input.tags).unwrap_or_else(|_| "[]".into());
         let group_name = if input.group_name.trim().is_empty() {
@@ -2228,6 +2231,9 @@ impl Database {
         // 2. Servers
         for s in &payload.servers {
             crate::ssh::cloudflare::validate_config(s.cloudflare_tunnel, &s.host, s.jump_server_id.as_deref())?;
+            if s.cloudflare_tunnel {
+                crate::ssh::cloudflare::validate_executable(s.cloudflared_path.as_deref())?;
+            }
             let (sec_ct, sec_nonce) = match s.secret_plain.as_deref() {
                 Some(sec) if !sec.is_empty() => {
                     let (c, n) = encrypt_string(master_key, sec)?;
