@@ -16,6 +16,8 @@ export interface ServerRecord {
   authType: AuthType;
   sshKeyId: string | null;
   jumpServerId: string | null;
+  cloudflareTunnel: boolean;
+  cloudflaredPath: string | null;
   hostKeyFingerprint: string | null;
   osInfo: string | null;
   notes: string;
@@ -42,6 +44,8 @@ export interface UpsertServerInput {
   passphrase?: string | null;
   sshKeyId?: string | null;
   jumpServerId?: string | null;
+  cloudflareTunnel?: boolean;
+  cloudflaredPath?: string | null;
   notes: string;
 }
 
@@ -819,6 +823,9 @@ export interface SshConfigCandidate {
   username: string;
   identityFile: string | null;
   hasIdentityContent: boolean;
+  cloudflareTunnel: boolean;
+  cloudflaredPath: string | null;
+  unsupportedProxy: boolean;
 }
 
 export interface AgentStatus {

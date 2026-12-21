@@ -93,8 +93,11 @@ pub async fn vault_setup(
     let key = derive_master_key(&master_password, &salt)?;
     let (v_ct, v_nonce) = create_verifier(&key)?;
     state.db.init_vault_meta(&salt, &v_ct, &v_nonce)?;
-    hydrate_and_autostart_mcp(&state, &key).await;
     state.vault.set_key(key)?;
+    state.ssh_pool.resume();
+    if let Ok(key) = state.vault.get_key() {
+        hydrate_and_autostart_mcp(&state, &key).await;
+    }
     state
         .db
         .log_audit(None, "vault.setup", "local", "ok", "Encrypted local vault created");
@@ -115,6 +118,7 @@ pub async fn vault_unlock(
     let key = derive_master_key(&master_password, &salt)?;
     verify_key(&key, &v_ct, &v_nonce)?;
     state.vault.set_key(key)?;
+    state.ssh_pool.resume();
     if let Ok(k) = state.vault.get_key() {
         hydrate_and_autostart_mcp(&state, &k).await;
     }
@@ -129,10 +133,11 @@ pub async fn vault_unlock(
 
 #[tauri::command]
 pub async fn vault_lock(state: State<'_, AppState>) -> AppResult<VaultStatus> {
+    state.vault.lock();
+    state.ssh_pool.pause();
     state.tunnels.stop_all();
     state.terminals.close_all().await;
     state.ssh_pool.disconnect_all().await;
-    state.vault.lock();
     state
         .db
         .log_audit(None, "vault.lock", "local", "ok", "Vault locked and sessions closed");
@@ -773,6 +778,8 @@ pub async fn start_demo_vps(state: State<'_, AppState>) -> AppResult<DemoVpsStat
                     passphrase: None,
                     ssh_key_id: None,
                     jump_server_id: None,
+                    cloudflare_tunnel: false,
+                    cloudflared_path: None,
                     notes: "Built-in local SSH/SFTP simulator for safe NodePilot testing."
                         .into(),
                 },
@@ -2139,44 +2146,14 @@ pub async fn ssh_config_import(
         .unwrap_or("Imported")
         .to_string();
 
+    // Prepare all entries first so unsupported transports or unreadable keys cannot
+    // silently become direct/password connections.
+    let inputs = entries.into_iter().map(|entry| ssh_import::prepare_import(entry, &grp))
+        .collect::<AppResult<Vec<_>>>()?;
     let mut count: u32 = 0;
-    for entry in entries {
-        let mut private_key: Option<String> = None;
-        if let Some(ref id_path) = entry.identity_file {
-            let expanded = ssh_import::expand_tilde(id_path);
-            if let Ok(content) = std::fs::read_to_string(&expanded) {
-                if content.contains("PRIVATE KEY") {
-                    private_key = Some(content);
-                }
-            }
-        }
-        let auth_type = if private_key.is_some() {
-            "private_key".to_string()
-        } else {
-            "password".to_string()
-        };
-        let input = UpsertServerInput {
-            id: None,
-            name: entry.name,
-            group_name: grp.clone(),
-            tags: vec!["ssh-config".into()],
-            host: entry.host,
-            port: entry.port,
-            username: entry.username,
-            auth_type,
-            password: None,
-            private_key,
-            passphrase: None,
-            ssh_key_id: None,
-            jump_server_id: None,
-            notes: entry
-                .identity_file
-                .map(|p| format!("Imported from ~/.ssh/config ({p})"))
-                .unwrap_or_else(|| "Imported from ~/.ssh/config".into()),
-        };
-        if state.db.upsert_server(&input, &key).is_ok() {
-            count += 1;
-        }
+    for input in inputs {
+        state.db.upsert_server(&input, &key)?;
+        count += 1;
     }
 
     state.db.log_audit(

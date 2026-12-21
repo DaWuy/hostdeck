@@ -50,7 +50,7 @@ pub fn run() {
             app.manage(AppState {
                 db: Arc::new(db),
                 vault: Arc::new(VaultState::default()),
-                ssh_pool: Arc::new(SshPool::default()),
+                ssh_pool: Arc::new(SshPool::new_locked()),
                 terminals: TerminalManager::default(),
                 tunnels: Arc::new(TunnelManager::default()),
                 monitor: Arc::new(MonitorCache::default()),
@@ -318,6 +318,8 @@ mod integration_tests {
                         passphrase: None,
                         ssh_key_id: None,
                         jump_server_id: None,
+                        cloudflare_tunnel: false,
+                        cloudflared_path: None,
                         notes: String::new(),
                     },
                     &master_key,

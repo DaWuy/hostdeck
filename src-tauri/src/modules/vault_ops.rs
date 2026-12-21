@@ -107,6 +107,10 @@ pub struct PortableServer {
     pub passphrase_plain: Option<String>,
     pub ssh_key_id: Option<String>,
     pub jump_server_id: Option<String>,
+    #[serde(default)]
+    pub cloudflare_tunnel: bool,
+    #[serde(default)]
+    pub cloudflared_path: Option<String>,
     pub host_key_fp: Option<String>,
     pub os_info: Option<String>,
     pub notes: String,
