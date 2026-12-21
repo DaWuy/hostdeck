@@ -20,6 +20,8 @@ import {
   Search,
   Eraser,
   Unplug,
+  CircleDot,
+  FolderOpen,
 } from "lucide-react";
 import { useAppStore } from "../../stores/appStore";
 import { useT } from "../../lib/i18n";
@@ -49,6 +51,7 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
     appSettings,
     addTerminalTab,
     setActiveTerminalId,
+    setSelectedServerId,
     markTerminalClosed,
     removeTerminalTab,
     refreshSnippets,
@@ -56,7 +59,7 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
     setHostKeyPrompt,
     pushToast,
   } = useAppStore();
-  const { t } = useT();
+  const { t, lang } = useT();
 
   const selectedServer = servers.find((s) => s.id === selectedServerId) ?? null;
 
@@ -65,6 +68,8 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
   const pendingOutputRef = useRef<Map<string, string[]>>(new Map());
 
   const [opening, setOpening] = useState(false);
+  const openingRef = useRef(false);
+  const lastAutoKeyRef = useRef<string>("");
   const [connecting, setConnecting] = useState(false);
   const [splitMode, setSplitMode] = useState<SplitMode>("single");
   const [broadcastMode, setBroadcastMode] = useState(false);
@@ -78,6 +83,47 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
   const [newSnipName, setNewSnipName] = useState("");
   const [newSnipCat, setNewSnipCat] = useState("Operations");
   const [newSnipCmd, setNewSnipCmd] = useState("");
+
+  // v1.2 Session Recording (throttled buffer per session)
+  const [recording, setRecording] = useState(false);
+  const recordingRef = useRef(false);
+  const logBufRef = useRef<Map<string, string>>(new Map());
+
+  // v1.2 Parameterized Snippet Modal ({{varName}})
+  const [snipPrompt, setSnipPrompt] = useState<{
+    command: string;
+    vars: string[];
+    values: Record<string, string>;
+  } | null>(null);
+
+  useEffect(() => {
+    recordingRef.current = recording;
+  }, [recording]);
+
+  // Flush buffered terminal recording chunks every 600ms
+  useEffect(() => {
+    if (!recording) return;
+    const timer = window.setInterval(() => {
+      if (logBufRef.current.size === 0) return;
+      const entries = Array.from(logBufRef.current.entries());
+      logBufRef.current.clear();
+      for (const [serverLabel, chunk] of entries) {
+        if (chunk) {
+          void api.terminalAppendSessionLog(serverLabel, chunk).catch(() => {});
+        }
+      }
+    }, 600);
+    return () => {
+      window.clearInterval(timer);
+      const entries = Array.from(logBufRef.current.entries());
+      logBufRef.current.clear();
+      for (const [serverLabel, chunk] of entries) {
+        if (chunk) {
+          void api.terminalAppendSessionLog(serverLabel, chunk).catch(() => {});
+        }
+      }
+    };
+  }, [recording]);
 
   useEffect(() => {
     broadcastRef.current = broadcastMode;
@@ -108,6 +154,11 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
         const q = pendingOutputRef.current.get(sessionId) ?? [];
         q.push(data);
         pendingOutputRef.current.set(sessionId, q);
+      }
+      if (recordingRef.current && data) {
+        const tab = tabsRef.current.find((tb) => tb.sessionId === sessionId);
+        const label = tab ? tab.title : sessionId.slice(0, 8);
+        logBufRef.current.set(label, (logBufRef.current.get(label) ?? "") + data);
       }
     });
 
@@ -242,16 +293,22 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
   }, [visible, activeTerminalId, splitMode, snippetsOpen]);
 
   const handleOpenNewTab = async (autoSplit?: SplitMode) => {
-    if (!selectedServer) return;
+    if (!selectedServer || openingRef.current) return;
     if (!selectedServer.connected) {
-      pushToast("warning", `Connect to ${selectedServer.name} first.`);
+      pushToast(
+        "warning",
+        lang === "vi"
+          ? `Kết nối tới ${selectedServer.name} trước.`
+          : `Connect to ${selectedServer.name} first.`
+      );
       return;
     }
+    openingRef.current = true;
     setOpening(true);
     try {
       const sessionId = await api.terminalOpen(selectedServer.id, 120, 34);
       const countForServer =
-        terminalTabs.filter((t) => t.serverId === selectedServer.id).length + 1;
+        tabsRef.current.filter((t) => t.serverId === selectedServer.id).length + 1;
       addTerminalTab({
         sessionId,
         serverId: selectedServer.id,
@@ -262,11 +319,41 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
       });
       if (autoSplit) setSplitMode(autoSplit);
     } catch (err) {
-      pushToast("error", `Failed to open SSH shell: ${extractErrorMessage(err)}`);
+      pushToast(
+        "error",
+        lang === "vi"
+          ? `Không mở được SSH shell: ${extractErrorMessage(err)}`
+          : `Failed to open SSH shell: ${extractErrorMessage(err)}`
+      );
     } finally {
+      openingRef.current = false;
       setOpening(false);
     }
   };
+
+  // Auto-switch (or auto-open) shell when user selects another VPS in Sidebar
+  useEffect(() => {
+    if (!selectedServerId) return;
+    const srv = servers.find((s) => s.id === selectedServerId);
+    const key = `${selectedServerId}:${Boolean(srv?.connected)}:${visible}`;
+    if (lastAutoKeyRef.current === key) return;
+    lastAutoKeyRef.current = key;
+
+    const existing =
+      tabsRef.current.find((tb) => tb.serverId === selectedServerId && !tb.closed) ??
+      tabsRef.current.find((tb) => tb.serverId === selectedServerId);
+
+    if (existing) {
+      if (activeTerminalId !== existing.sessionId) {
+        setActiveTerminalId(existing.sessionId);
+      }
+      return;
+    }
+
+    if (visible && srv?.connected && !openingRef.current) {
+      void handleOpenNewTab();
+    }
+  }, [selectedServerId, selectedServer?.connected, visible, servers, activeTerminalId, setActiveTerminalId]);
 
   const handleSplitToggle = async (mode: "vertical" | "horizontal") => {
     if (splitMode === mode) {
@@ -297,9 +384,9 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
     instancesRef.current.get(activeTerminalId)?.term.clear();
   };
 
-  const handleRunSnippet = async (command: string) => {
+  const sendCommandToTerminal = async (command: string) => {
     if (!activeTerminalId) {
-      pushToast("warning", "Open a terminal session first.");
+      pushToast("warning", lang === "vi" ? "Mở phiên Terminal trước." : "Open a terminal session first.");
       return;
     }
     const payload = command.endsWith("\n") ? command : `${command}\n`;
@@ -314,6 +401,34 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
     } catch (err) {
       pushToast("error", extractErrorMessage(err));
     }
+  };
+
+  const handleRunSnippet = async (command: string) => {
+    if (!activeTerminalId) {
+      pushToast("warning", lang === "vi" ? "Mở phiên Terminal trước." : "Open a terminal session first.");
+      return;
+    }
+    const matches = Array.from(command.matchAll(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g));
+    const uniqueVars = Array.from(new Set(matches.map((m) => m[1])));
+    if (uniqueVars.length > 0) {
+      const initVals: Record<string, string> = {};
+      for (const v of uniqueVars) initVals[v] = "";
+      setSnipPrompt({ command, vars: uniqueVars, values: initVals });
+      return;
+    }
+    await sendCommandToTerminal(command);
+  };
+
+  const handleSubmitSnipPrompt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!snipPrompt) return;
+    let resolved = snipPrompt.command;
+    for (const v of snipPrompt.vars) {
+      const re = new RegExp(`\\{\\{\\s*${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\}\\}`, "g");
+      resolved = resolved.replace(re, snipPrompt.values[v] ?? "");
+    }
+    setSnipPrompt(null);
+    await sendCommandToTerminal(resolved);
   };
 
   const handleAddSnippet = async (e: React.FormEvent) => {
@@ -445,6 +560,40 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
             </button>
 
             <button
+              onClick={() => {
+                const next = !recording;
+                setRecording(next);
+                pushToast(
+                  "info",
+                  next
+                    ? lang === "vi"
+                      ? "Đang ghi lại phiên terminal vào tệp log cục bộ."
+                      : "Recording terminal session to local log files."
+                    : lang === "vi"
+                    ? "Đã dừng ghi log phiên."
+                    : "Stopped session recording."
+                );
+              }}
+              className={`px-2.5 py-1 rounded text-[11px] font-medium flex items-center gap-1.5 cursor-pointer transition ${
+                recording
+                  ? "bg-danger-bg border border-danger/30 text-danger"
+                  : "np-btn"
+              }`}
+              title={lang === "vi" ? "Ghi lại toàn bộ output ra tệp .log" : "Record terminal output to local .log file"}
+            >
+              <CircleDot className={`w-3.5 h-3.5 ${recording ? "animate-pulse" : ""}`} />
+              <span>{recording ? (lang === "vi" ? "Đang ghi" : "Rec") : (lang === "vi" ? "Ghi log" : "Record")}</span>
+            </button>
+
+            <button
+              onClick={() => void api.terminalOpenLogsDir().catch((err) => pushToast("error", extractErrorMessage(err)))}
+              className="p-1.5 rounded np-btn text-muted hover:text-foreground cursor-pointer"
+              title={lang === "vi" ? "Mở thư mục chứa file ghi log phiên" : "Open session logs folder"}
+            >
+              <FolderOpen className="w-3.5 h-3.5" />
+            </button>
+
+            <button
               onClick={() => activeTerminalId && void handleCloseTab(activeTerminalId)}
               disabled={!activeTerminalId}
               className="px-2.5 py-1 rounded text-[11px] font-medium np-btn hover:text-error-strong flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
@@ -509,7 +658,12 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
               return (
                 <div
                   key={tab.sessionId}
-                  onClick={() => setActiveTerminalId(tab.sessionId)}
+                  onClick={() => {
+                    setActiveTerminalId(tab.sessionId);
+                    if (tab.serverId !== selectedServerId) {
+                      setSelectedServerId(tab.serverId);
+                    }
+                  }}
                   className={`flex items-center gap-2 px-2.5 py-1 rounded text-[11px] font-mono-code cursor-pointer ${
                     active
                       ? "bg-secondary text-foreground"
@@ -539,85 +693,115 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
 
         {/* Terminal Panes Canvas */}
         <div className="flex-1 min-h-0 relative">
-          {terminalTabs.length === 0 ? (
-            <div className="h-full flex items-center justify-center p-6">
-              <div className="max-w-sm w-full bg-surface border border-border-strong rounded-lg p-6 text-center space-y-3">
-                <TerminalIcon className="w-6 h-6 text-muted mx-auto" />
-                <div>
-                  <div className="text-sm font-semibold text-foreground">{t("term.noShell")}</div>
-                  <div className="text-xs text-muted mt-1">
-                    {selectedServer
-                      ? selectedServer.connected
-                        ? `Open a bash PTY session on ${selectedServer.name}.`
-                        : `Connect to ${selectedServer.name} to start a shell.`
-                      : "Select a server from the sidebar first."}
-                  </div>
-                </div>
-                {selectedServer &&
-                  (selectedServer.connected ? (
-                    <button
-                      onClick={() => void handleOpenNewTab()}
-                      disabled={opening}
-                      className="px-4 py-1.5 rounded-md text-xs font-medium np-btn-primary inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      {opening ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-                      {t("term.openShell")}
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => void handleConnect()}
-                      disabled={connecting}
-                      className="px-4 py-1.5 rounded-md text-xs font-medium np-btn-primary inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      {connecting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plug className="w-3.5 h-3.5" />}
-                      Connect Server
-                    </button>
-                  ))}
-              </div>
-            </div>
-          ) : (
-            <div
-              className={`h-full w-full grid ${
-                splitMode === "vertical" && visiblePaneIds.size > 1
-                  ? "grid-cols-2 divide-x divide-border"
-                  : splitMode === "horizontal" && visiblePaneIds.size > 1
-                  ? "grid-rows-2 divide-y divide-border"
-                  : "grid-cols-1"
-              }`}
-            >
-              {terminalTabs.map((tab) => {
-                const isShown = visiblePaneIds.has(tab.sessionId);
-                const isFocused = tab.sessionId === activeTerminalId;
-                return (
+          {(() => {
+            const activeTab = terminalTabs.find((tb) => tb.sessionId === activeTerminalId) ?? null;
+            const selectedHasTab = selectedServer
+              ? terminalTabs.some((tb) => tb.serverId === selectedServer.id)
+              : false;
+            const showEmptyOverlay =
+              terminalTabs.length === 0 ||
+              (splitMode === "single" &&
+                selectedServer !== null &&
+                !selectedHasTab &&
+                activeTab?.serverId !== selectedServer.id);
+            return (
+              <>
+                {terminalTabs.length > 0 && (
                   <div
-                    key={tab.sessionId}
-                    onClick={() => setActiveTerminalId(tab.sessionId)}
-                    className={`min-h-0 min-w-0 flex flex-col bg-[#0d0f14] ${
-                      isShown ? "" : "hidden"
+                    className={`h-full w-full grid ${
+                      showEmptyOverlay ? "hidden" : ""
+                    } ${
+                      splitMode === "vertical" && visiblePaneIds.size > 1
+                        ? "grid-cols-2 divide-x divide-border"
+                        : splitMode === "horizontal" && visiblePaneIds.size > 1
+                        ? "grid-rows-2 divide-y divide-border"
+                        : "grid-cols-1"
                     }`}
                   >
-                    {/* Subtle per-pane header matching Screenshot 2 */}
-                    <div
-                      className={`h-7 shrink-0 px-3 border-b border-[#1d212c] flex items-center justify-between text-[11px] font-mono-code ${
-                        isFocused ? "text-foreground bg-surface" : "text-muted bg-[#0f1117]"
-                      }`}
-                    >
-                      <span>{tab.title}:~ (SSH · bash)</span>
-                      {broadcastMode && (
-                        <span className="text-[10px] text-warning">BROADCAST</span>
-                      )}
-                    </div>
-                    <div
-                      ref={(el) => {
-                        if (el) containersRef.current.set(tab.sessionId, el);
-                      }}
-                      className="flex-1 min-h-0 w-full"
-                    />
+                    {terminalTabs.map((tab) => {
+                      const isShown = visiblePaneIds.has(tab.sessionId);
+                      const isFocused = tab.sessionId === activeTerminalId;
+                      return (
+                        <div
+                          key={tab.sessionId}
+                          onClick={() => setActiveTerminalId(tab.sessionId)}
+                          className={`min-h-0 min-w-0 flex flex-col bg-[#0d0f14] ${
+                            isShown ? "" : "hidden"
+                          }`}
+                        >
+                          {/* Subtle per-pane header */}
+                          <div
+                            className={`h-7 shrink-0 px-3 border-b border-[#1d212c] flex items-center justify-between text-[11px] font-mono-code ${
+                              isFocused ? "text-foreground bg-surface" : "text-muted bg-[#0f1117]"
+                            }`}
+                          >
+                            <span>{tab.title}:~ (SSH · bash)</span>
+                            {broadcastMode && (
+                              <span className="text-[10px] text-warning">BROADCAST</span>
+                            )}
+                          </div>
+                          <div
+                            ref={(el) => {
+                              if (el) containersRef.current.set(tab.sessionId, el);
+                            }}
+                            className="flex-1 min-h-0 w-full"
+                          />
+                        </div>
+                      );
+                    })}
                   </div>
-                );
-              })}
-            </div>
-          )}
+                )}
+
+                {showEmptyOverlay && (
+                  <div className="h-full flex items-center justify-center p-6">
+                    <div className="max-w-sm w-full bg-surface border border-border-strong rounded-lg p-6 text-center space-y-3">
+                      <TerminalIcon className="w-6 h-6 text-muted mx-auto" />
+                      <div>
+                        <div className="text-sm font-semibold text-foreground">
+                          {selectedServer
+                            ? `${selectedServer.name}${selectedServer.connected ? "" : " · Offline"}`
+                            : t("term.noShell")}
+                        </div>
+                        <div className="text-xs text-muted mt-1">
+                          {selectedServer
+                            ? selectedServer.connected
+                              ? lang === "vi"
+                                ? `Mở phiên SSH bash trên ${selectedServer.name}.`
+                                : `Open a bash PTY session on ${selectedServer.name}.`
+                              : lang === "vi"
+                              ? `Kết nối SSH tới ${selectedServer.name} để mở shell.`
+                              : `Connect to ${selectedServer.name} to start a shell.`
+                            : lang === "vi"
+                            ? "Chọn một máy chủ ở thanh bên trái."
+                            : "Select a server from the sidebar first."}
+                        </div>
+                      </div>
+                      {selectedServer &&
+                        (selectedServer.connected ? (
+                          <button
+                            onClick={() => void handleOpenNewTab()}
+                            disabled={opening}
+                            className="px-4 py-1.5 rounded-md text-xs font-medium np-btn-primary inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            {opening ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+                            {t("term.openShell")}
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => void handleConnect()}
+                            disabled={connecting}
+                            className="px-4 py-1.5 rounded-md text-xs font-medium np-btn-primary inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            {connecting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plug className="w-3.5 h-3.5" />}
+                            {lang === "vi" ? "Kết nối SSH" : "Connect Server"}
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
       </div>
 
@@ -688,7 +872,7 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
                   rows={2}
                   value={newSnipCmd}
                   onChange={(e) => setNewSnipCmd(e.target.value)}
-                  placeholder="Command to run"
+                  placeholder={lang === "vi" ? "Lệnh (hỗ trợ biến {{service}})" : "Command (supports {{var}})"}
                   className="w-full px-2 py-1.5 rounded np-input font-mono-code text-[11px]"
                 />
                 <div className="flex justify-end gap-1.5">
@@ -720,6 +904,73 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
             </button>
           </div>
         </aside>
+      )}
+
+      {/* Parameterized Snippet Variables Modal */}
+      {snipPrompt && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setSnipPrompt(null)}
+        >
+          <form
+            onSubmit={(e) => void handleSubmitSnipPrompt(e)}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-4 rounded-2xl border border-border bg-surface p-5 shadow-modal"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-foreground">
+                {lang === "vi" ? "Điền tham số lệnh" : "Fill Snippet Parameters"}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setSnipPrompt(null)}
+                className="cursor-pointer rounded-lg p-1 text-muted hover:bg-item-hover hover:text-foreground"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <pre className="term-panel max-h-24 overflow-auto whitespace-pre-wrap rounded-lg p-2.5 font-mono-code text-[11px] text-[#e6edf3]">
+              {snipPrompt.command}
+            </pre>
+            <div className="space-y-2.5">
+              {snipPrompt.vars.map((v, idx) => (
+                <div key={v} className="space-y-1">
+                  <label className="block font-mono-code text-xs font-medium text-foreground">
+                    {`{{${v}}}`}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    autoFocus={idx === 0}
+                    value={snipPrompt.values[v] ?? ""}
+                    onChange={(e) =>
+                      setSnipPrompt((prev) =>
+                        prev ? { ...prev, values: { ...prev.values, [v]: e.target.value } } : null
+                      )
+                    }
+                    className="np-input h-9 w-full rounded-lg px-3 font-mono-code text-xs"
+                  />
+                </div>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSnipPrompt(null)}
+                className="np-btn h-8 cursor-pointer rounded-lg px-3 text-xs font-medium"
+              >
+                {t("common.cancel")}
+              </button>
+              <button
+                type="submit"
+                className="np-btn-primary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium"
+              >
+                <Play className="size-3.5" />
+                <span>{t("common.run")}</span>
+              </button>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );

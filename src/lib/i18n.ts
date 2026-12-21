@@ -47,6 +47,8 @@ const DICT: Record<string, { vi: string; en: string }> = {
   "sec.audit": { vi: "Lịch sử", en: "History" },
   "sec.settings": { vi: "Cài đặt", en: "Settings" },
   "sec.about": { vi: "Tác giả & Hỗ trợ", en: "About & Support" },
+  "sec.deploy": { vi: "Deploy & Uptime", en: "Deploy & Uptime" },
+  "sec.database": { vi: "Database", en: "Database" },
   "tabs.newTab": { vi: "Mở tab", en: "New tab" },
 
   // Status bar

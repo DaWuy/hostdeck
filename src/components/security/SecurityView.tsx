@@ -19,6 +19,7 @@ import { api } from "../../lib/api";
 import { extractErrorMessage } from "../../lib/format";
 import { PortsView } from "../ports/PortsView";
 import { SshKeysView } from "../keys/SshKeysView";
+import { UsersAndConnectionsPanel } from "./UsersAndConnectionsPanel";
 import type {
   Fail2BanStatus,
   SecurityAuditReport,
@@ -31,7 +32,9 @@ export const SecurityView: React.FC = () => {
   const { t, lang } = useT();
   const server = servers.find((s) => s.id === selectedServerId) ?? null;
 
-  const [tab, setTab] = useState<"rules" | "ports" | "fail2ban" | "keys" | "audit">("rules");
+  const [tab, setTab] = useState<
+    "rules" | "ports" | "fail2ban" | "connections" | "users" | "keys" | "audit"
+  >("rules");
   const [ufw, setUfw] = useState<UfwStatus | null>(null);
   const [f2b, setF2b] = useState<Fail2BanStatus | null>(null);
   const [audit, setAudit] = useState<SecurityAuditReport | null>(null);
@@ -351,6 +354,8 @@ export const SecurityView: React.FC = () => {
             ["rules", t("fw.tabRules")],
             ["ports", t("fw.tabPorts")],
             ["fail2ban", t("fw.tabFail2ban")],
+            ["connections", lang === "vi" ? "Kết nối (DDoS)" : "Connections"],
+            ["users", lang === "vi" ? "User & SSHD" : "Users & SSHD"],
             ["keys", t("fw.tabKeys")],
             ["audit", t("fw.tabAudit")],
           ] as const
@@ -603,6 +608,18 @@ export const SecurityView: React.FC = () => {
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* Tab: Active Connections & Users/SSHD */}
+      {tab === "connections" && (
+        <div className="flex-1 min-h-0 overflow-auto">
+          <UsersAndConnectionsPanel serverId={server.id} mode="connections" />
+        </div>
+      )}
+      {tab === "users" && (
+        <div className="flex-1 min-h-0 overflow-auto">
+          <UsersAndConnectionsPanel serverId={server.id} mode="users" />
         </div>
       )}
 

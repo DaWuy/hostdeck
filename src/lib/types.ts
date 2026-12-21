@@ -217,7 +217,9 @@ export type ActiveSection =
   | "keys"
   | "audit"
   | "settings"
-  | "about";
+  | "about"
+  | "deploy"
+  | "database";
 
 // --- Phase 2: Systemd, Logs, Ports, Security, Maintenance ---
 
@@ -482,6 +484,7 @@ export interface BackupJob {
   dockerContainer: string;
   dbUser: string;
   destDir: string;
+  localDir: string;
   rcloneRemote: string;
   keepLast: number;
   createdAt: number;
@@ -496,7 +499,8 @@ export interface UpsertBackupJobInput {
   dockerContainer: string;
   dbUser: string;
   destDir: string;
-  rcloneRemote: string;
+  localDir: string;
+  rcloneRemote?: string;
   keepLast: number;
 }
 
@@ -507,6 +511,7 @@ export interface BackupRunRecord {
   jobName: string;
   kind: string;
   archivePath: string;
+  localPath: string;
   sizeBytes: number;
   status: string;
   durationMs: number;
@@ -885,4 +890,260 @@ export interface LocalDirListing {
   path: string;
   parent: string | null;
   entries: LocalFileEntry[];
+}
+
+// --- v1.2 Database Viewer, Git Deploy, Uptime, Users/SSHD, Caddy, VPN, MCP Rules ---
+
+export interface DbConnSpec {
+  engine: "mysql" | "postgres" | "redis";
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+  database: string;
+  dockerContainer: string;
+}
+
+export interface DbTableInfo {
+  name: string;
+  rowsApprox: number;
+  extra: string;
+}
+
+export interface DbQueryResult {
+  columns: string[];
+  rows: string[][];
+  raw: string;
+  rowCount: number;
+  durationMs: number;
+}
+
+export interface DeployProjectRecord {
+  id: string;
+  serverId: string;
+  name: string;
+  repoDir: string;
+  branch: string;
+  buildCmd: string;
+  lastCommit: string;
+  lastStatus: string;
+  lastDeployedAt: number | null;
+  createdAt: number;
+}
+
+export interface UpsertDeployProjectInput {
+  id?: string | null;
+  serverId: string;
+  name: string;
+  repoDir: string;
+  branch: string;
+  buildCmd: string;
+}
+
+export interface GitRepoStatus {
+  branch: string;
+  commitHash: string;
+  commitMessage: string;
+  commitDate: string;
+  dirtyFiles: number;
+}
+
+export interface DeployRunResult {
+  ok: boolean;
+  exitCode: number;
+  durationMs: number;
+  commitHash: string;
+  output: string;
+}
+
+export interface UptimeMonitorRecord {
+  id: string;
+  name: string;
+  url: string;
+  expectedStatus: number;
+  intervalSecs: number;
+  enabled: boolean;
+  lastStatus: number | null;
+  lastLatencyMs: number | null;
+  sslDaysLeft: number | null;
+  lastOk: boolean | null;
+  lastError: string;
+  lastCheckedAt: number | null;
+  createdAt: number;
+}
+
+export interface UpsertUptimeMonitorInput {
+  id?: string | null;
+  name: string;
+  url: string;
+  expectedStatus: number;
+  intervalSecs: number;
+  enabled: boolean;
+}
+
+export interface UptimeCheckResult {
+  statusCode: number | null;
+  latencyMs: number;
+  sslDaysLeft: number | null;
+  ok: boolean;
+  error: string;
+}
+
+export interface McpAutoApproveRule {
+  id: string;
+  toolName: string;
+  pattern: string;
+  createdAt: number;
+}
+
+export interface ActiveConnectionGroup {
+  remoteIp: string;
+  count: number;
+  localPorts: number[];
+  states: string[];
+}
+
+export interface LinuxUserInfo {
+  username: string;
+  uid: number;
+  home: string;
+  shell: string;
+  hasSudo: boolean;
+  authKeysCount: number;
+}
+
+export interface SshdConfigInfo {
+  port: number;
+  permitRootLogin: string;
+  passwordAuthentication: string;
+  pubkeyAuthentication: string;
+}
+
+export interface UsersAndSshOverview {
+  users: LinuxUserInfo[];
+  recentLogins: string[];
+  sshd: SshdConfigInfo;
+}
+
+export interface RemoteGrepMatch {
+  path: string;
+  line: number;
+  text: string;
+}
+
+export interface CaddyOverview {
+  installed: boolean;
+  running: boolean;
+  version: string;
+  configPath: string;
+  caddyfile: string;
+}
+
+export interface VpnPeer {
+  name: string;
+  ip: string;
+  os: string;
+  online: boolean;
+  relay: string;
+}
+
+export interface VpnOverview {
+  tailscaleInstalled: boolean;
+  tailscaleState: string;
+  tailscaleSelfIp: string;
+  tailscalePeers: VpnPeer[];
+  wireguardInstalled: boolean;
+  wireguardSummary: string;
+}
+
+export interface AppUpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseUrl: string;
+  releaseNotes: string;
+}
+
+export interface LocalBackupFile {
+  name: string;
+  path: string;
+  serverFolder: string;
+  sizeBytes: number;
+  modifiedAt: number;
+}
+
+export interface DbConnectionProfile {
+  id: string;
+  serverId: string;
+  name: string;
+  engine: "mysql" | "postgres" | "redis" | string;
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+  database: string;
+  dockerContainer: string;
+  createdAt: number;
+}
+
+export interface UpsertDbConnectionInput {
+  id?: string | null;
+  serverId: string;
+  name: string;
+  engine: string;
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+  database: string;
+  dockerContainer: string;
+}
+
+export interface DiscoveredDbService {
+  engine: "mysql" | "postgres" | "redis" | string;
+  label: string;
+  host: string;
+  port: number;
+  username: string;
+  dockerContainer: string;
+  source: "docker" | "host" | string;
+}
+
+export interface DbColumnDef {
+  name: string;
+  dataType: string;
+  nullable: boolean;
+  key: string;
+  defaultVal: string;
+  extra: string;
+}
+
+export interface DbIndexDef {
+  name: string;
+  columns: string;
+  unique: boolean;
+  indexType: string;
+}
+
+export interface DbTableStructure {
+  table: string;
+  primaryKey: string | null;
+  columns: DbColumnDef[];
+  indexes: DbIndexDef[];
+  createSql: string;
+}
+
+export interface DbBrowseResult {
+  columns: string[];
+  rows: string[][];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  primaryKey: string | null;
+  durationMs: number;
+}
+
+export interface DbRowFieldInput {
+  column: string;
+  value: string | null;
 }

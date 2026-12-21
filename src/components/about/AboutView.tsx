@@ -16,7 +16,7 @@ import { api } from "../../lib/api";
 import { useAppStore } from "../../stores/appStore";
 import { ProductMark } from "../product-brand/ProductMark";
 
-const APP_VERSION = "1.1.1";
+const APP_VERSION = "1.2.0";
 const REPO_URL = "https://github.com/ttkienn/hostdeck";
 const RELEASES_URL = "https://github.com/ttkienn/hostdeck/releases";
 const ISSUES_URL = "https://github.com/ttkienn/hostdeck/issues/new";
@@ -98,7 +98,7 @@ export const AboutView: React.FC = () => {
     },
   ];
 
-  const versionSummary = `Hostdeck v${APP_VERSION} · Windows (64-bit)`;
+  const versionSummary = `Hostdeck v${APP_VERSION}`;
 
   return (
     <div className="h-full overflow-y-auto p-4 lg:p-5">

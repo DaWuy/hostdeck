@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  ActiveConnectionGroup,
   AddUfwRuleInput,
   AgentStatus,
   AiAnalysisResult,
@@ -11,27 +12,36 @@ import type {
   AlertEvent,
   AlertRule,
   AppSettings,
+  AppUpdateInfo,
   AuditLogRecord,
   BackupJob,
   BackupRunRecord,
   BatchExecItemResult,
   BenchmarkReport,
+  CaddyOverview,
   CloudflareOverview,
   ConfigBackupRecord,
   ConnectionTestResult,
   CreateProxySiteInput,
   CreateTunnelInput,
   CronJob,
+  DbConnSpec,
+  DbQueryResult,
+  DbTableInfo,
   DemoVpsStatus,
   DeployComposeInput,
+  DeployProjectRecord,
+  DeployRunResult,
   DiagnosticOutput,
   DiskUsageEntry,
   DockerOverview,
   Fail2BanStatus,
   FirewallActionResult,
+  GitRepoStatus,
   ListeningPort,
   LocalDirListing,
   LogQueryResult,
+  McpAutoApproveRule,
   McpLocalSelfTestResult,
   McpLocalServerStatus,
   McpServerRecord,
@@ -40,6 +50,7 @@ import type {
   PackageStatus,
   Pm2Overview,
   ProxyOverview,
+  RemoteGrepMatch,
   SaveAiSettingsInput,
   SecurityAuditReport,
   ServerMetrics,
@@ -57,11 +68,24 @@ import type {
   UpsertAlertChannelInput,
   UpsertAlertRuleInput,
   UpsertBackupJobInput,
+  UpsertDeployProjectInput,
   UpsertMcpServerInput,
   UpsertServerInput,
+  UpsertUptimeMonitorInput,
+  UptimeCheckResult,
+  UptimeMonitorRecord,
+  UsersAndSshOverview,
   VaultExportSummary,
   VaultImportSummary,
   VaultStatus,
+  VpnOverview,
+  LocalBackupFile,
+  DbBrowseResult,
+  DbConnectionProfile,
+  DbRowFieldInput,
+  DbTableStructure,
+  DiscoveredDbService,
+  UpsertDbConnectionInput,
 } from "./types";
 
 export const api = {
@@ -533,4 +557,207 @@ export const api = {
     invoke<void>("local_open_path", { path }),
   openExternalUrl: (url: string) =>
     invoke<void>("open_external_url", { url }),
+
+  // v1.2 Database Viewer
+  dbListDatabases: (serverId: string, spec: DbConnSpec) =>
+    invoke<string[]>("db_list_databases", { serverId, spec }),
+  dbListTables: (serverId: string, spec: DbConnSpec) =>
+    invoke<DbTableInfo[]>("db_list_tables", { serverId, spec }),
+  dbPreviewTable: (serverId: string, spec: DbConnSpec, table: string, limit = 50) =>
+    invoke<DbQueryResult>("db_preview_table", { serverId, spec, table, limit }),
+  dbRunQuery: (serverId: string, spec: DbConnSpec, query: string, readonlyOnly = false) =>
+    invoke<DbQueryResult>("db_run_query", { serverId, spec, query, readonlyOnly }),
+
+  // v1.2 Git Deploy
+  deployListProjects: (serverId?: string | null) =>
+    invoke<DeployProjectRecord[]>("deploy_list_projects", { serverId: serverId ?? null }),
+  deployUpsertProject: (input: UpsertDeployProjectInput) =>
+    invoke<DeployProjectRecord>("deploy_upsert_project", { input }),
+  deployDeleteProject: (id: string) =>
+    invoke<void>("deploy_delete_project", { id }),
+  deployInspectRepo: (serverId: string, repoDir: string) =>
+    invoke<GitRepoStatus>("deploy_inspect_repo", { serverId, repoDir }),
+  deployRunProject: (
+    projectId: string,
+    serverId: string,
+    repoDir: string,
+    branch: string,
+    buildCmd: string
+  ) =>
+    invoke<DeployRunResult>("deploy_run_project", {
+      projectId,
+      serverId,
+      repoDir,
+      branch,
+      buildCmd,
+    }),
+
+  // v1.2 Uptime & Healthcheck
+  uptimeListMonitors: () => invoke<UptimeMonitorRecord[]>("uptime_list_monitors"),
+  uptimeUpsertMonitor: (input: UpsertUptimeMonitorInput) =>
+    invoke<UptimeMonitorRecord>("uptime_upsert_monitor", { input }),
+  uptimeDeleteMonitor: (id: string) => invoke<void>("uptime_delete_monitor", { id }),
+  uptimeCheckNow: (id: string, url: string, expectedStatus: number) =>
+    invoke<UptimeCheckResult>("uptime_check_now", { id, url, expectedStatus }),
+
+  // v1.2 Encrypted VPS Runbook Notes
+  serverNoteGet: (serverId: string) => invoke<string>("server_note_get", { serverId }),
+  serverNoteSave: (serverId: string, content: string) =>
+    invoke<void>("server_note_save", { serverId, content }),
+
+  // v1.2 MCP Auto-Approve Rules
+  mcpListAutoApproveRules: () =>
+    invoke<McpAutoApproveRule[]>("mcp_list_auto_approve_rules"),
+  mcpAddAutoApproveRule: (toolName: string, pattern: string) =>
+    invoke<McpAutoApproveRule>("mcp_add_auto_approve_rule", { toolName, pattern }),
+  mcpDeleteAutoApproveRule: (id: string) =>
+    invoke<void>("mcp_delete_auto_approve_rule", { id }),
+
+  // v1.2 Security: Connections, Users & SSHD Hardening
+  securityListConnections: (serverId: string) =>
+    invoke<ActiveConnectionGroup[]>("security_list_connections", { serverId }),
+  securityUsersOverview: (serverId: string) =>
+    invoke<UsersAndSshOverview>("security_users_overview", { serverId }),
+  securityGetAuthorizedKeys: (serverId: string, username: string) =>
+    invoke<string>("security_get_authorized_keys", { serverId, username }),
+  securitySaveAuthorizedKeys: (serverId: string, username: string, content: string) =>
+    invoke<string>("security_save_authorized_keys", { serverId, username, content }),
+  securityApplySshdHardening: (
+    serverId: string,
+    port: number,
+    permitRootLogin: string,
+    passwordAuth: boolean
+  ) =>
+    invoke<string>("security_apply_sshd_hardening", {
+      serverId,
+      port,
+      permitRootLogin,
+      passwordAuth,
+    }),
+
+  // v1.2 Process Kill, SFTP Grep/Archive, Caddy, VPN, Update & Session Logs
+  processKill: (serverId: string, pid: number, force = false) =>
+    invoke<string>("process_kill", { serverId, pid, force }),
+  sftpGrepSearch: (serverId: string, dir: string, query: string) =>
+    invoke<RemoteGrepMatch[]>("sftp_grep_search", { serverId, dir, query }),
+  sftpExtractArchive: (serverId: string, archivePath: string) =>
+    invoke<string>("sftp_extract_archive", { serverId, archivePath }),
+  sftpCompressPath: (serverId: string, targetPath: string) =>
+    invoke<string>("sftp_compress_path", { serverId, targetPath }),
+  caddyOverview: (serverId: string) =>
+    invoke<CaddyOverview>("caddy_overview", { serverId }),
+  caddySaveConfig: (serverId: string, content: string) =>
+    invoke<string>("caddy_save_config", { serverId, content }),
+  vpnOverview: (serverId: string) =>
+    invoke<VpnOverview>("vpn_overview", { serverId }),
+  appCheckUpdate: () => invoke<AppUpdateInfo>("app_check_update"),
+  terminalAppendSessionLog: (serverName: string, chunk: string) =>
+    invoke<string>("terminal_append_session_log", { serverName, chunk }),
+  terminalOpenLogsDir: () => invoke<string>("terminal_open_logs_dir"),
+
+  // Local PC Backup & Restore
+  backupDefaultLocalDir: () => invoke<string>("backup_default_local_dir"),
+  backupOpenLocalDir: (dir: string) => invoke<string>("backup_open_local_dir", { dir }),
+  backupListLocalFiles: (dir: string) =>
+    invoke<LocalBackupFile[]>("backup_list_local_files", { dir }),
+  backupPullRunToLocal: (runId: string, localDir: string) =>
+    invoke<string>("backup_pull_run_to_local", { runId, localDir }),
+  backupRestoreFromLocal: (jobId: string, localFilePath: string) =>
+    invoke<string>("backup_restore_from_local", { jobId, localFilePath }),
+
+  // Database Studio (Discovery, Profiles, Browse, Schema, CRUD, Dump, Redis)
+  dbDiscoverServices: (serverId: string) =>
+    invoke<DiscoveredDbService[]>("db_discover_services", { serverId }),
+  dbListConnections: (serverId: string) =>
+    invoke<DbConnectionProfile[]>("db_list_connections", { serverId }),
+  dbUpsertConnection: (input: UpsertDbConnectionInput) =>
+    invoke<DbConnectionProfile>("db_upsert_connection", { input }),
+  dbDeleteConnection: (id: string) => invoke<void>("db_delete_connection", { id }),
+  dbDescribeTable: (serverId: string, spec: DbConnSpec, table: string) =>
+    invoke<DbTableStructure>("db_describe_table", { serverId, spec, table }),
+  dbBrowseTable: (
+    serverId: string,
+    spec: DbConnSpec,
+    table: string,
+    opts?: {
+      page?: number;
+      pageSize?: number;
+      orderBy?: string | null;
+      orderDir?: "ASC" | "DESC" | null;
+      filterCol?: string | null;
+      filterVal?: string | null;
+    }
+  ) =>
+    invoke<DbBrowseResult>("db_browse_table", {
+      serverId,
+      spec,
+      table,
+      page: opts?.page ?? 1,
+      pageSize: opts?.pageSize ?? 50,
+      orderBy: opts?.orderBy ?? null,
+      orderDir: opts?.orderDir ?? null,
+      filterCol: opts?.filterCol ?? null,
+      filterVal: opts?.filterVal ?? null,
+    }),
+  dbUpdateCell: (
+    serverId: string,
+    spec: DbConnSpec,
+    table: string,
+    pkCol: string,
+    pkVal: string,
+    targetCol: string,
+    newValue: string | null
+  ) =>
+    invoke<string>("db_update_cell", {
+      serverId,
+      spec,
+      table,
+      pkCol,
+      pkVal,
+      targetCol,
+      newValue,
+    }),
+  dbInsertRow: (
+    serverId: string,
+    spec: DbConnSpec,
+    table: string,
+    fields: DbRowFieldInput[]
+  ) => invoke<string>("db_insert_row", { serverId, spec, table, fields }),
+  dbDeleteRows: (
+    serverId: string,
+    spec: DbConnSpec,
+    table: string,
+    pkCol: string,
+    pkVals: string[]
+  ) => invoke<string>("db_delete_rows", { serverId, spec, table, pkCol, pkVals }),
+  dbCreateDatabase: (serverId: string, spec: DbConnSpec, dbName: string) =>
+    invoke<string>("db_create_database", { serverId, spec, dbName }),
+  dbTableMaintenance: (
+    serverId: string,
+    spec: DbConnSpec,
+    table: string,
+    action: "truncate" | "drop"
+  ) => invoke<string>("db_table_maintenance", { serverId, spec, table, action }),
+  dbExportSql: (
+    serverId: string,
+    spec: DbConnSpec,
+    table: string | null,
+    localPath: string
+  ) => invoke<number>("db_export_sql", { serverId, spec, table, localPath }),
+  dbRedisSetKey: (
+    serverId: string,
+    spec: DbConnSpec,
+    key: string,
+    value: string,
+    ttlSecs?: number | null
+  ) =>
+    invoke<string>("db_redis_set_key", {
+      serverId,
+      spec,
+      key,
+      value,
+      ttlSecs: ttlSecs ?? null,
+    }),
+  dbRedisDeleteKey: (serverId: string, spec: DbConnSpec, key: string) =>
+    invoke<string>("db_redis_delete_key", { serverId, spec, key }),
 };

@@ -27,6 +27,8 @@ import {
   Settings,
   ArrowLeftRight,
   Info,
+  GitBranch,
+  HardDrive,
 } from "lucide-react";
 import { useAppStore } from "../../stores/appStore";
 import { useT } from "../../lib/i18n";
@@ -52,6 +54,8 @@ const PRIMARY_ITEMS: NavItem[] = [
 ];
 
 const EXTRA_TOOLS: NavItem[] = [
+  { id: "deploy", key: "sec.deploy", icon: GitBranch },
+  { id: "database", key: "sec.database", icon: HardDrive },
   { id: "services", key: "sec.services", icon: Activity },
   { id: "ports", key: "sec.ports", icon: ArrowLeftRight },
   { id: "backups", key: "sec.backups", icon: Database },

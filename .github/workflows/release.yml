@@ -1,4 +1,4 @@
-name: Build & Release (Windows MSVC)
+name: Build & Release (Windows / macOS / Linux)
 
 on:
   push:
@@ -57,9 +57,107 @@ jobs:
           name: hostdeck-windows-x64
           path: release-artifacts/*
 
-      - name: Attach binaries to GitHub Release (on tag push)
+      - name: Attach Windows binaries to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: release-artifacts/*
           generate_release_notes: true
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Build Tauri macOS DMG
+        run: npm run tauri:build -- --bundles dmg
+
+      - name: Collect macOS artifacts
+        run: |
+          mkdir -p release-artifacts
+          cp src-tauri/target/release/bundle/dmg/*.dmg release-artifacts/
+          ls -lh release-artifacts
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hostdeck-macos-arm64
+          path: release-artifacts/*
+
+      - name: Attach macOS DMG to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-artifacts/*
+
+  build-linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Tauri Linux system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Build Tauri Linux deb & AppImage
+        run: npm run tauri:build -- --bundles deb,appimage
+
+      - name: Collect Linux artifacts
+        run: |
+          mkdir -p release-artifacts
+          cp src-tauri/target/release/bundle/deb/*.deb release-artifacts/ || true
+          cp src-tauri/target/release/bundle/appimage/*.AppImage release-artifacts/ || true
+          ls -lh release-artifacts
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hostdeck-linux-x64
+          path: release-artifacts/*
+
+      - name: Attach Linux packages to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-artifacts/*

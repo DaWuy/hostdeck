@@ -22,6 +22,8 @@ import {
   Plus,
   X,
   Info,
+  GitBranch,
+  HardDrive,
 } from "lucide-react";
 import { useAppStore } from "../../stores/appStore";
 import { useT } from "../../lib/i18n";
@@ -48,6 +50,8 @@ const TAB_ICONS: Record<ActiveSection, React.ComponentType<{ className?: string 
   audit: ScrollText,
   settings: Settings,
   about: Info,
+  deploy: GitBranch,
+  database: HardDrive,
 };
 
 const QUICK_OPEN_LIST: ActiveSection[] = [
@@ -59,6 +63,8 @@ const QUICK_OPEN_LIST: ActiveSection[] = [
   "proxy",
   "security",
   "ai",
+  "deploy",
+  "database",
   "services",
   "ports",
   "backups",

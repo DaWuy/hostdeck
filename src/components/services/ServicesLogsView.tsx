@@ -22,6 +22,7 @@ import { extractErrorMessage } from "../../lib/format";
 import type { SystemdService } from "../../lib/types";
 import { StatusBadge } from "../ui/Primitives";
 import { Pm2Panel } from "./Pm2Panel";
+import { MultiLogPanel } from "./MultiLogPanel";
 
 const LOG_FILE_BOOKMARKS = [
   "/var/log/syslog",
@@ -35,7 +36,7 @@ export const ServicesLogsView: React.FC = () => {
     useAppStore();
   const server = servers.find((s) => s.id === selectedServerId) ?? null;
 
-  const [tab, setTab] = useState<"services" | "pm2" | "logs">("services");
+  const [tab, setTab] = useState<"services" | "pm2" | "logs" | "multilog">("services");
   const [services, setServices] = useState<SystemdService[]>([]);
   const [loadingSvcs, setLoadingSvcs] = useState(false);
   const [svcFilter, setSvcFilter] = useState<"all" | "running" | "failed" | "inactive">("all");
@@ -273,11 +274,23 @@ export const ServicesLogsView: React.FC = () => {
             <ScrollText className="size-3.5" />
             <span>Logs</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setTab("multilog")}
+            className={`flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-3 font-medium transition ${
+              tab === "multilog" ? "seg-active" : "text-muted hover:text-foreground"
+            }`}
+          >
+            <ScrollText className="size-3.5" />
+            <span>{lang === "vi" ? "Gộp Log" : "Multi-Log"}</span>
+          </button>
         </div>
       </div>
 
       {tab === "pm2" ? (
         <Pm2Panel serverId={server.id} serverName={server.name} />
+      ) : tab === "multilog" ? (
+        <MultiLogPanel serverId={server.id} />
       ) : tab === "services" ? (
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
           {/* Filters */}

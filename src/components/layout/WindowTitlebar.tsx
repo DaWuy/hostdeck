@@ -10,6 +10,7 @@ import {
   Lock,
   Menu,
   Loader2,
+  ShieldCheck,
 } from "lucide-react";
 import { useAppStore } from "../../stores/appStore";
 import { useT } from "../../lib/i18n";
@@ -37,6 +38,8 @@ export const WindowTitlebar: React.FC = () => {
     lockVault,
     hideIps,
     toggleHideIps,
+    safeMode,
+    toggleSafeMode,
     pushToast,
   } = useAppStore();
   const { t, lang } = useT();
@@ -225,6 +228,33 @@ export const WindowTitlebar: React.FC = () => {
             >
               {hideIps ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
               <span className="hidden sm:inline">{hideIps ? "IP" : "IP"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleSafeMode}
+              title={
+                safeMode
+                  ? lang === "vi"
+                    ? "Chế độ Chỉ đọc đang BẬT (chặn thao tác nguy hiểm)"
+                    : "Safe Mode ON (blocks destructive actions)"
+                  : lang === "vi"
+                    ? "Bật chế độ Chỉ đọc (Safe Mode)"
+                    : "Enable Read-only Safe Mode"
+              }
+              aria-label="Safe Mode"
+              className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-medium transition-colors ${
+                safeMode
+                  ? "bg-warning-bg text-warning"
+                  : "text-muted hover:bg-item-hover hover:text-foreground"
+              }`}
+            >
+              <ShieldCheck className="size-3.5" />
+              {safeMode && (
+                <span className="hidden sm:inline">
+                  {lang === "vi" ? "Chỉ đọc" : "Safe"}
+                </span>
+              )}
             </button>
 
             <button

@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::db::Database;
 use crate::error::{AppError, AppResult};
-use crate::modules::{cloudflare, docker, network, pm2, systemd};
+use crate::modules::{cloudflare, database, docker, network, ops, pm2, systemd};
 use crate::monitor::{MonitorCache, METRICS_BATCH_COMMAND};
 use crate::ssh::pool::SshPool;
 use crate::ssh::sftp;
@@ -298,6 +298,11 @@ pub fn exposed_tool_details(permission_mode: &str) -> Vec<McpExposedTool> {
             description: "Read a text or config file via SFTP (max 5 MB)".into(),
             write: false,
         },
+        McpExposedTool {
+            name: "db_query_readonly".into(),
+            description: "Run read-only SQL (SELECT/SHOW/EXPLAIN) or Redis read commands over SSH".into(),
+            write: false,
+        },
     ];
     if write_enabled {
         list.push(McpExposedTool {
@@ -480,6 +485,23 @@ fn tool_definitions(permission_mode: &str) -> Vec<Value> {
                     "path": { "type": "string", "description": "Absolute file path" }
                 },
                 "required": ["serverId", "path"]
+            }
+        }),
+        json!({
+            "name": "db_query_readonly",
+            "description": "Run a strictly read-only query (SELECT/SHOW/DESCRIBE/EXPLAIN on MySQL/PostgreSQL, or GET/KEYS/INFO on Redis) over SSH on a connected VPS.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "serverId": { "type": "string", "description": "Server ID or exact server name" },
+                    "engine": { "type": "string", "enum": ["mysql", "postgres", "redis"] },
+                    "database": { "type": "string", "description": "Database name (or Redis DB index like '0')" },
+                    "query": { "type": "string", "description": "Read-only SQL or Redis command" },
+                    "username": { "type": "string", "description": "DB user (optional, default root/postgres)" },
+                    "password": { "type": "string", "description": "DB password (optional)" },
+                    "dockerContainer": { "type": "string", "description": "Optional Docker container name running the DB" }
+                },
+                "required": ["serverId", "engine", "query"]
             }
         }),
     ];
@@ -1032,14 +1054,39 @@ async fn handle_connection(
                                 }
                             }
                             if gate_error.is_none() && permission_mode == "ask" {
-                                let req_obj = build_approval_request(
-                                    tool_name,
-                                    &args,
-                                    srv_id_opt.as_deref().unwrap_or(""),
-                                    srv_name_opt.as_deref().unwrap_or("VPS"),
-                                );
-                                if let Err(e) = request_user_approval(&inner, req_obj).await {
-                                    gate_error = Some(e);
+                                // Check user-defined Auto-Approve Rules (Command Guard already passed above!)
+                                let subject = match tool_name {
+                                    "exec_command" | "vps_exec_command" => args
+                                        .get("command")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or("")
+                                        .to_string(),
+                                    "sftp_write_file" => args
+                                        .get("path")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or("")
+                                        .to_string(),
+                                    "pm2_action" => format!(
+                                        "{} {}",
+                                        args.get("action").and_then(|v| v.as_str()).unwrap_or(""),
+                                        args.get("target").and_then(|v| v.as_str()).unwrap_or("")
+                                    ),
+                                    _ => String::new(),
+                                };
+                                let auto_rules = db.list_mcp_auto_approve_rules().unwrap_or_default();
+                                let auto_allowed =
+                                    ops::matches_any_auto_approve_rule(&auto_rules, tool_name, &subject);
+
+                                if !auto_allowed {
+                                    let req_obj = build_approval_request(
+                                        tool_name,
+                                        &args,
+                                        srv_id_opt.as_deref().unwrap_or(""),
+                                        srv_name_opt.as_deref().unwrap_or("VPS"),
+                                    );
+                                    if let Err(e) = request_user_approval(&inner, req_obj).await {
+                                        gate_error = Some(e);
+                                    }
                                 }
                             }
                         }
@@ -1521,6 +1568,22 @@ pub async fn execute_hostdeck_tool_with_vault(
             let content = sftp::read_text_file(ssh_pool, &sid, &path).await?;
             Ok(content.chars().take(24_000).collect())
         }
+        "db_query_readonly" => {
+            let sid = resolve_server_id(args, db, ssh_pool).await?;
+            let engine = req_str("engine")?;
+            let query = req_str("query")?;
+            let spec = database::DbConnSpec {
+                engine,
+                host: args.get("host").and_then(|v| v.as_str()).unwrap_or("127.0.0.1").to_string(),
+                port: args.get("port").and_then(|v| v.as_u64()).unwrap_or(0) as u16,
+                username: args.get("username").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                password: args.get("password").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                database: args.get("database").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                docker_container: args.get("dockerContainer").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            };
+            let res = database::run_query(ssh_pool, &sid, &spec, &query, true).await?;
+            Ok(serde_json::to_string_pretty(&res).unwrap_or_default())
+        }
         "sftp_write_file" => {
             if !allow_exec {
                 return Err(AppError::InvalidInput(
@@ -1624,12 +1687,12 @@ mod tests {
             .await
             .unwrap();
         assert!(st.running);
-        assert_eq!(st.exposed_tools.len(), 13);
+        assert_eq!(st.exposed_tools.len(), 14);
 
         // 2. Self-test loopback verifies auth + tools/list
         let probe = server.self_test().await;
         assert!(probe.ok, "self_test failed: {}", probe.message);
-        assert_eq!(probe.tool_count, 13);
+        assert_eq!(probe.tool_count, 14);
 
         let client = reqwest::Client::new();
         // 3. Missing bearer -> 401
@@ -1641,9 +1704,9 @@ mod tests {
             .unwrap();
         assert_eq!(unauth.status().as_u16(), 401);
 
-        // 4. Switch to `ask` mode -> exposes 16 tools (includes pm2_action, sftp_write_file, exec_command)
+        // 4. Switch to `ask` mode -> exposes 17 tools (includes pm2_action, sftp_write_file, exec_command)
         let st_ask = server.set_permission_mode("ask");
-        assert_eq!(st_ask.exposed_tools.len(), 16);
+        assert_eq!(st_ask.exposed_tools.len(), 17);
 
         // 5. Command Guard immediately blocks `rm -rf /` without even hanging on approval
         let guard_resp = client

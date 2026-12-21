@@ -35,6 +35,8 @@ import { SshKeysView } from "./components/keys/SshKeysView";
 import { AuditLogsView } from "./components/audit/AuditLogsView";
 import { SettingsView } from "./components/settings/SettingsView";
 import { AboutView } from "./components/about/AboutView";
+import { DeployUptimeView } from "./components/deploy/DeployUptimeView";
+import { DbViewerView } from "./components/database/DbViewerView";
 
 export const App: React.FC = () => {
   const {
@@ -210,6 +212,8 @@ export const App: React.FC = () => {
             {activeSection === "audit" && <AuditLogsView />}
             {activeSection === "settings" && <SettingsView />}
             {activeSection === "about" && <AboutView />}
+            {activeSection === "deploy" && <DeployUptimeView />}
+            {activeSection === "database" && <DbViewerView />}
           </main>
 
           <StatusBar />

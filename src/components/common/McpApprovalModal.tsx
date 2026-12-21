@@ -9,6 +9,7 @@ export const McpApprovalModal: React.FC = () => {
   const { vault, lang, pushToast } = useAppStore();
   const [queue, setQueue] = useState<McpApprovalRequest[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [rememberRule, setRememberRule] = useState(false);
 
   useEffect(() => {
     if (!vault.unlocked) {
@@ -53,7 +54,17 @@ export const McpApprovalModal: React.FC = () => {
   const resolve = async (approved: boolean) => {
     setBusyId(current.id);
     try {
+      if (approved && rememberRule) {
+        const pattern =
+          current.command?.trim() ||
+          current.path?.trim() ||
+          current.summary.trim();
+        if (pattern) {
+          await api.mcpAddAutoApproveRule(current.tool, pattern).catch(() => {});
+        }
+      }
       await api.mcpLocalResolveApproval(current.id, approved);
+      setRememberRule(false);
       setQueue((prev) => prev.filter((x) => x.id !== current.id));
       pushToast(
         approved ? "info" : "warning",
@@ -145,7 +156,19 @@ export const McpApprovalModal: React.FC = () => {
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2 border-t border-border bg-surface px-5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface px-5 py-3">
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-muted hover:text-foreground">
+            <input
+              type="checkbox"
+              checked={rememberRule}
+              onChange={(e) => setRememberRule(e.target.checked)}
+              className="rounded accent-primary"
+            />
+            <span>
+              {lang === "vi" ? "Luôn cho phép mẫu này" : "Always allow this pattern"}
+            </span>
+          </label>
+          <div className="flex items-center gap-2">
           <button
             type="button"
             disabled={busyId === current.id}
@@ -164,6 +187,7 @@ export const McpApprovalModal: React.FC = () => {
             <Check className="size-3.5" />
             <span>{lang === "vi" ? "Cho phép chạy" : "Approve & Run"}</span>
           </button>
+          </div>
         </div>
       </div>
     </div>

@@ -15,7 +15,6 @@ import {
   FolderPlus,
   FilePlus,
   RefreshCw,
-  ChevronRight,
   ChevronDown,
   Save,
   History,
@@ -30,7 +29,15 @@ import {
   Loader2,
   CheckCircle2,
   ArrowUp,
+  Search,
+  Archive,
+  FolderArchive,
+  ArrowLeftRight,
+  Table2,
+  Code2,
+  CornerDownLeft,
 } from "lucide-react";
+import { EnvTableEditor, FolderSyncModal, RemoteGrepModal } from "./FilePowerModals";
 import { useAppStore } from "../../stores/appStore";
 import { useT } from "../../lib/i18n";
 import { api } from "../../lib/api";
@@ -66,6 +73,22 @@ const BINARY_EXTS = new Set([
   "mp4", "mkv", "avi", "mov", "webm", "mp3", "wav", "flac",
   "exe", "dll", "so", "bin", "deb", "rpm", "dmg", "iso", "wasm", "sqlite", "db",
 ]);
+
+function isEnvFileName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower === ".env" || lower.startsWith(".env.") || lower.endsWith(".env");
+}
+
+function isArchiveFileName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return (
+    lower.endsWith(".zip") ||
+    lower.endsWith(".tar.gz") ||
+    lower.endsWith(".tgz") ||
+    lower.endsWith(".tar.xz") ||
+    lower.endsWith(".tar")
+  );
+}
 
 function getFileExt(name: string): string {
   const idx = name.lastIndexOf(".");
@@ -141,11 +164,13 @@ export const FileManagerView: React.FC = () => {
 
   // Local pane state
   const [localListing, setLocalListing] = useState<LocalDirListing | null>(null);
+  const [localPathInput, setLocalPathInput] = useState("");
   const [selectedLocal, setSelectedLocal] = useState<LocalFileEntry | null>(null);
   const [loadingLocal, setLoadingLocal] = useState(false);
 
   // Remote pane state — universal root "/"
   const [remotePath, setRemotePath] = useState("/");
+  const [remotePathInput, setRemotePathInput] = useState("/");
   const [remoteEntries, setRemoteEntries] = useState<SftpEntry[]>([]);
   const [selectedRemote, setSelectedRemote] = useState<SftpEntry | null>(null);
   const [loadingRemote, setLoadingRemote] = useState(false);
@@ -176,6 +201,15 @@ export const FileManagerView: React.FC = () => {
   const [inputDialog, setInputDialog] = useState<InputDialogState | null>(null);
   const [inputBusy, setInputBusy] = useState(false);
 
+  // v1.2 SFTP Power Features (.env table, remote grep, folder sync, cross-VPS diff, archive)
+  const [envTableMode, setEnvTableMode] = useState(false);
+  const [grepModalOpen, setGrepModalOpen] = useState(false);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [crossDiffServerId, setCrossDiffServerId] = useState("");
+  const [crossDiffContent, setCrossDiffContent] = useState<string | null>(null);
+  const [loadingCrossDiff, setLoadingCrossDiff] = useState(false);
+  const [archivingPath, setArchivingPath] = useState<string | null>(null);
+
   // Refs for stable access inside Tauri drag-drop listener
   const remotePathRef = useRef(remotePath);
   remotePathRef.current = remotePath;
@@ -188,6 +222,7 @@ export const FileManagerView: React.FC = () => {
       try {
         const res = await api.localListDir(path);
         setLocalListing(res);
+        setLocalPathInput(res.path);
         setSelectedLocal(null);
       } catch (err) {
         pushToast("error", extractErrorMessage(err));
@@ -206,6 +241,7 @@ export const FileManagerView: React.FC = () => {
       try {
         const items = await api.sftpListDir(srv.id, path);
         setRemotePath(path);
+        setRemotePathInput(path);
         setRemoteEntries(items);
         setSelectedRemote(null);
       } catch (err) {
@@ -518,6 +554,9 @@ export const FileManagerView: React.FC = () => {
         original: content,
         content,
       });
+      setEnvTableMode(isEnvFileName(entry.name));
+      setCrossDiffServerId("");
+      setCrossDiffContent(null);
       setDiffMode(false);
       setHistoryOpen(false);
       void api
@@ -528,6 +567,90 @@ export const FileManagerView: React.FC = () => {
       pushToast("error", extractErrorMessage(err));
     } finally {
       setOpeningPath(null);
+    }
+  };
+
+  const openRemotePathDirectly = async (filePath: string) => {
+    if (!server) return;
+    const name = filePath.split("/").filter(Boolean).pop() ?? filePath;
+    setOpeningPath(filePath);
+    try {
+      const content = await api.sftpReadFile(server.id, filePath);
+      setEditor({
+        scope: "remote",
+        path: filePath,
+        name,
+        original: content,
+        content,
+      });
+      setEnvTableMode(isEnvFileName(name));
+      setCrossDiffServerId("");
+      setCrossDiffContent(null);
+      setDiffMode(false);
+      setHistoryOpen(false);
+      void api
+        .listConfigBackups(server.id, filePath)
+        .then(setBackups)
+        .catch(() => setBackups([]));
+    } catch (err) {
+      pushToast("error", extractErrorMessage(err));
+    } finally {
+      setOpeningPath(null);
+    }
+  };
+
+  const handleExtractArchive = async (entry: SftpEntry) => {
+    if (!server) return;
+    setArchivingPath(entry.path);
+    try {
+      const msg = await api.sftpExtractArchive(server.id, entry.path);
+      pushToast("success", msg);
+      await loadRemote(remotePath);
+    } catch (err) {
+      pushToast("error", extractErrorMessage(err));
+    } finally {
+      setArchivingPath(null);
+    }
+  };
+
+  const handleCompressEntry = async (entry: SftpEntry) => {
+    if (!server) return;
+    setArchivingPath(entry.path);
+    try {
+      const msg = await api.sftpCompressPath(server.id, entry.path);
+      pushToast("success", msg);
+      await loadRemote(remotePath);
+    } catch (err) {
+      pushToast("error", extractErrorMessage(err));
+    } finally {
+      setArchivingPath(null);
+    }
+  };
+
+  const handleLoadCrossVpsDiff = async (otherId: string) => {
+    setCrossDiffServerId(otherId);
+    if (!otherId || !editor) {
+      setCrossDiffContent(null);
+      return;
+    }
+    setLoadingCrossDiff(true);
+    try {
+      const text = await api.sftpReadFile(otherId, editor.path);
+      setCrossDiffContent(text);
+      setDiffSnapshot(null);
+      setEnvTableMode(false);
+      setDiffMode(true);
+    } catch (err) {
+      pushToast(
+        "error",
+        lang === "vi"
+          ? `Không đọc được ${editor.path} trên VPS đích: ${extractErrorMessage(err)}`
+          : `Could not read ${editor.path} on target VPS: ${extractErrorMessage(err)}`
+      );
+      setCrossDiffServerId("");
+      setCrossDiffContent(null);
+    } finally {
+      setLoadingCrossDiff(false);
     }
   };
 
@@ -576,6 +699,9 @@ export const FileManagerView: React.FC = () => {
         original: content,
         content,
       });
+      setEnvTableMode(isEnvFileName(entry.name));
+      setCrossDiffServerId("");
+      setCrossDiffContent(null);
       setDiffMode(false);
       setHistoryOpen(false);
       setBackups([]);
@@ -735,6 +861,32 @@ export const FileManagerView: React.FC = () => {
   const remoteSegments = remotePath.split("/").filter(Boolean);
   const activeCount = transfers.filter((tr) => tr.status === "active").length;
 
+  const handleLocalPathSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = localPathInput.trim();
+    if (!trimmed) {
+      setLocalPathInput(localListing?.path ?? "");
+      return;
+    }
+    void loadLocal(trimmed);
+  };
+
+  const handleRemotePathSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    let p = remotePathInput.trim().replace(/\\/g, "/");
+    if (!p) {
+      p = "/";
+    } else if (p === "~" || p.startsWith("~/")) {
+      const homeBase = server.username === "root" ? "/root" : `/home/${server.username || "root"}`;
+      p = p === "~" ? homeBase : `${homeBase}${p.slice(1)}`;
+    }
+    if (!p.startsWith("/")) p = `/${p}`;
+    p = p.replace(/\/{2,}/g, "/");
+    if (p.length > 1 && p.endsWith("/")) p = p.slice(0, -1);
+    setRemotePathInput(p);
+    void loadRemote(p);
+  };
+
   return (
     <div className="relative flex h-full flex-col gap-3 overflow-hidden p-4 select-none">
       {/* Top Toolbar */}
@@ -798,6 +950,27 @@ export const FileManagerView: React.FC = () => {
           >
             <FilePlus className="size-3.5 text-muted" />
             <span>{t("sftp.newFile")}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setGrepModalOpen(true)}
+            className="np-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium"
+            title={lang === "vi" ? "Tìm chữ trong tệp trên VPS (grep)" : "Search text in remote files (grep)"}
+          >
+            <Search className="size-3.5 text-muted" />
+            <span>{lang === "vi" ? "Tìm chữ" : "Grep"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSyncModalOpen(true)}
+            disabled={!localListing}
+            className="np-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium disabled:opacity-40"
+            title={lang === "vi" ? "So sánh & đồng bộ tệp từ máy lên thư mục VPS hiện tại" : "Sync changed files from local to remote folder"}
+          >
+            <ArrowLeftRight className="size-3.5 text-muted" />
+            <span>{lang === "vi" ? "Đồng bộ" : "Sync"}</span>
           </button>
 
           <button
@@ -872,19 +1045,49 @@ export const FileManagerView: React.FC = () => {
         >
           <div className="flex items-center justify-between gap-2 border-b border-border px-3.5 py-2">
             <span className="truncate text-xs font-semibold text-foreground">
-              {t("sftp.local")} · <span className="font-mono-code font-normal text-muted">{localListing?.path || "~"}</span>
+              {t("sftp.local")}
             </span>
             {localListing?.parent && (
               <button
                 type="button"
                 onClick={() => void loadLocal(localListing.parent)}
-                className="cursor-pointer rounded-md p-1 text-muted hover:bg-item-hover hover:text-foreground"
-                title="Lên 1 cấp"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted hover:bg-item-hover hover:text-foreground"
+                title={lang === "vi" ? "Lên 1 cấp" : "Parent folder"}
               >
-                <ArrowUp className="size-3.5" />
+                <ArrowUp className="size-3" />
+                <span>..</span>
               </button>
             )}
           </div>
+
+          {/* Local Editable Path Bar */}
+          <form
+            onSubmit={handleLocalPathSubmit}
+            className="flex items-center gap-1.5 border-b border-border px-2.5 py-1.5"
+          >
+            <input
+              type="text"
+              value={localPathInput}
+              onChange={(e) => setLocalPathInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setLocalPathInput(localListing?.path ?? "");
+                  (e.currentTarget as HTMLInputElement).blur();
+                }
+              }}
+              placeholder="C:\Users\..."
+              aria-label={lang === "vi" ? "Đường dẫn trên máy" : "Local path"}
+              className="np-input h-7 min-w-0 flex-1 select-text rounded-md px-2.5 font-mono-code text-[11px]"
+            />
+            <button
+              type="submit"
+              disabled={loadingLocal}
+              title={lang === "vi" ? "Đi tới đường dẫn (Enter)" : "Go to path (Enter)"}
+              className="np-btn inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted hover:text-foreground disabled:opacity-40"
+            >
+              <CornerDownLeft className="size-3.5" />
+            </button>
+          </form>
 
           <div className="min-h-0 flex-1 overflow-y-auto">
             <table className="w-full border-collapse text-left">
@@ -993,10 +1196,10 @@ export const FileManagerView: React.FC = () => {
         >
           <div className="flex items-center justify-between gap-2 border-b border-border px-3.5 py-2">
             <span className="truncate text-xs font-semibold text-foreground">
-              {server.name} · <span className="font-mono-code font-normal text-muted">{remotePath}</span>
+              {server.name}
             </span>
             <div className="flex shrink-0 items-center gap-1">
-              {["/", "/root", "/home", "/etc", "/var/log"].map((p) => (
+              {["/", "/root", "/home", "/var/www", "/etc", "/var/log"].map((p) => (
                 <button
                   key={p}
                   type="button"
@@ -1013,31 +1216,48 @@ export const FileManagerView: React.FC = () => {
             </div>
           </div>
 
-          {/* Remote Breadcrumb */}
-          <div className="flex items-center gap-1 overflow-x-auto border-b border-border px-3.5 py-1.5 font-mono-code text-[11px] text-muted">
+          {/* Remote Editable Path Bar + Parent Up */}
+          <form
+            onSubmit={handleRemotePathSubmit}
+            className="flex items-center gap-1.5 border-b border-border px-2.5 py-1.5"
+          >
+            {remotePath !== "/" && (
+              <button
+                type="button"
+                onClick={() => {
+                  const parent =
+                    "/" + remoteSegments.slice(0, Math.max(0, remoteSegments.length - 1)).join("/");
+                  void loadRemote(parent || "/");
+                }}
+                title={lang === "vi" ? "Lên 1 cấp" : "Parent folder"}
+                className="np-btn inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted hover:text-foreground"
+              >
+                <ArrowUp className="size-3.5" />
+              </button>
+            )}
+            <input
+              type="text"
+              value={remotePathInput}
+              onChange={(e) => setRemotePathInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setRemotePathInput(remotePath);
+                  (e.currentTarget as HTMLInputElement).blur();
+                }
+              }}
+              placeholder="/var/www/..."
+              aria-label={lang === "vi" ? "Đường dẫn trên VPS" : "Remote VPS path"}
+              className="np-input h-7 min-w-0 flex-1 select-text rounded-md px-2.5 font-mono-code text-[11px]"
+            />
             <button
-              type="button"
-              onClick={() => void loadRemote("/")}
-              className="cursor-pointer hover:text-foreground"
+              type="submit"
+              disabled={loadingRemote}
+              title={lang === "vi" ? "Đi tới đường dẫn (Enter)" : "Go to path (Enter)"}
+              className="np-btn inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted hover:text-foreground disabled:opacity-40"
             >
-              /
+              <CornerDownLeft className="size-3.5" />
             </button>
-            {remoteSegments.map((seg, i) => {
-              const target = "/" + remoteSegments.slice(0, i + 1).join("/");
-              return (
-                <React.Fragment key={target}>
-                  <ChevronRight className="size-3 shrink-0 text-muted" />
-                  <button
-                    type="button"
-                    onClick={() => void loadRemote(target)}
-                    className="shrink-0 cursor-pointer hover:text-foreground"
-                  >
-                    {seg}
-                  </button>
-                </React.Fragment>
-              );
-            })}
-          </div>
+          </form>
 
           <div className="min-h-0 flex-1 overflow-y-auto">
             <table className="w-full border-collapse text-left">
@@ -1128,6 +1348,36 @@ export const FileManagerView: React.FC = () => {
                           >
                             <Eye className="size-3.5" />
                           </button>
+                          {!entry.isDir && isArchiveFileName(entry.name) && (
+                            <button
+                              type="button"
+                              disabled={archivingPath === entry.path}
+                              onClick={() => void handleExtractArchive(entry)}
+                              title={lang === "vi" ? "Giải nén tại đây" : "Extract here"}
+                              className="cursor-pointer rounded p-1 text-muted hover:bg-primary-light hover:text-primary disabled:opacity-40"
+                            >
+                              {archivingPath === entry.path ? (
+                                <Loader2 className="size-3.5 animate-spin" />
+                              ) : (
+                                <FolderArchive className="size-3.5" />
+                              )}
+                            </button>
+                          )}
+                          {entry.isDir && (
+                            <button
+                              type="button"
+                              disabled={archivingPath === entry.path}
+                              onClick={() => void handleCompressEntry(entry)}
+                              title={lang === "vi" ? "Nén thành .tar.gz" : "Compress to .tar.gz"}
+                              className="cursor-pointer rounded p-1 text-muted hover:bg-primary-light hover:text-primary disabled:opacity-40"
+                            >
+                              {archivingPath === entry.path ? (
+                                <Loader2 className="size-3.5 animate-spin" />
+                              ) : (
+                                <Archive className="size-3.5" />
+                              )}
+                            </button>
+                          )}
                           {!entry.isDir && (
                             <button
                               type="button"
@@ -1438,11 +1688,55 @@ export const FileManagerView: React.FC = () => {
                   </span>
                 )}
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {isEnvFileName(editor.name) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDiffMode(false);
+                      setEnvTableMode((m) => !m);
+                    }}
+                    className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs ${
+                      envTableMode && !diffMode ? "bg-primary-light text-primary" : "np-btn"
+                    }`}
+                  >
+                    {envTableMode ? <Code2 className="size-3.5" /> : <Table2 className="size-3.5" />}
+                    <span>{envTableMode ? "Code" : (lang === "vi" ? "Bảng .env" : ".env Table")}</span>
+                  </button>
+                )}
+                {editor.scope === "remote" &&
+                  servers.filter((s) => s.connected && s.id !== server.id).length > 0 && (
+                    <select
+                      value={crossDiffServerId}
+                      disabled={loadingCrossDiff}
+                      onChange={(e) => void handleLoadCrossVpsDiff(e.target.value)}
+                      className="np-input h-7 max-w-[160px] rounded-lg px-2 text-xs"
+                      title={lang === "vi" ? "So sánh cùng đường dẫn này với VPS khác" : "Compare same path with another VPS"}
+                    >
+                      <option value="">
+                        {loadingCrossDiff
+                          ? lang === "vi"
+                            ? "Đang tải..."
+                            : "Loading..."
+                          : lang === "vi"
+                          ? "So sánh VPS..."
+                          : "Diff VPS..."}
+                      </option>
+                      {servers
+                        .filter((s) => s.connected && s.id !== server.id)
+                        .map((other) => (
+                          <option key={other.id} value={other.id}>
+                            vs {other.name}
+                          </option>
+                        ))}
+                    </select>
+                  )}
                 <button
                   type="button"
                   onClick={() => {
                     setDiffSnapshot(null);
+                    setCrossDiffServerId("");
+                    setCrossDiffContent(null);
                     setDiffMode((d) => !d);
                   }}
                   className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs ${
@@ -1450,7 +1744,13 @@ export const FileManagerView: React.FC = () => {
                   }`}
                 >
                   <GitCompare className="size-3.5" />
-                  <span>{diffSnapshot ? `Diff (${formatDateTime(diffSnapshot.createdAt)})` : "Diff"}</span>
+                  <span>
+                    {crossDiffServerId
+                      ? `Diff (${servers.find((s) => s.id === crossDiffServerId)?.name ?? "VPS"})`
+                      : diffSnapshot
+                      ? `Diff (${formatDateTime(diffSnapshot.createdAt)})`
+                      : "Diff"}
+                  </span>
                 </button>
                 {editor.scope === "remote" && (
                   <button
@@ -1475,6 +1775,9 @@ export const FileManagerView: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setDiffSnapshot(null);
+                    setCrossDiffServerId("");
+                    setCrossDiffContent(null);
+                    setEnvTableMode(false);
                     setEditor(null);
                   }}
                   className="cursor-pointer rounded-lg p-1 text-muted hover:bg-item-hover hover:text-foreground"
@@ -1488,11 +1791,28 @@ export const FileManagerView: React.FC = () => {
               <div className="min-w-0 flex-1">
                 {diffMode ? (
                   <DiffEditor
-                    original={diffSnapshot ? diffSnapshot.content : editor.original}
+                    original={
+                      crossDiffContent !== null
+                        ? crossDiffContent
+                        : diffSnapshot
+                        ? diffSnapshot.content
+                        : editor.original
+                    }
                     modified={editor.content}
                     language={guessMonacoLanguage(editor.path)}
                     theme="vs-dark"
                     options={{ readOnly: false, minimap: { enabled: false }, fontSize: 12 }}
+                  />
+                ) : envTableMode ? (
+                  <EnvTableEditor
+                    content={editor.content}
+                    onChange={(next) =>
+                      setEditor((prev) => (prev ? { ...prev, content: next } : null))
+                    }
+                    lang={lang}
+                    onCopied={() =>
+                      pushToast("success", lang === "vi" ? "Đã sao chép giá trị." : "Value copied.")
+                    }
                   />
                 ) : (
                   <Editor
@@ -1563,6 +1883,30 @@ export const FileManagerView: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+      {/* Remote Grep Modal */}
+      {grepModalOpen && (
+        <RemoteGrepModal
+          serverId={server.id}
+          dir={remotePath}
+          lang={lang}
+          onClose={() => setGrepModalOpen(false)}
+          onOpenFile={(path) => void openRemotePathDirectly(path)}
+          onError={(msg) => pushToast("error", msg)}
+        />
+      )}
+
+      {/* Local -> Remote Folder Sync Modal */}
+      {syncModalOpen && localListing && (
+        <FolderSyncModal
+          localDir={localListing.path}
+          localEntries={localListing.entries}
+          remoteDir={remotePath}
+          remoteEntries={remoteEntries}
+          lang={lang}
+          onClose={() => setSyncModalOpen(false)}
+          onUploadPaths={uploadLocalPaths}
+        />
       )}
     </div>
   );

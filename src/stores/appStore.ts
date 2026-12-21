@@ -4,6 +4,7 @@ import { extractErrorMessage } from "../lib/format";
 import type {
   ActiveSection,
   AppSettings,
+  AppUpdateInfo,
   ConnectionTestResult,
   DemoVpsStatus,
   ServerMetrics,
@@ -91,6 +92,8 @@ interface AppState {
   lang: "vi" | "en";
   theme: ThemeMode;
   hideIps: boolean;
+  safeMode: boolean;
+  updateInfo: AppUpdateInfo | null;
 
   setActiveSection: (section: ActiveSection) => void;
   closeTab: (section: ActiveSection) => void;
@@ -106,6 +109,8 @@ interface AppState {
   toggleTheme: () => void;
   setHideIps: (hide: boolean) => void;
   toggleHideIps: () => void;
+  toggleSafeMode: () => void;
+  checkAppUpdate: () => Promise<void>;
   deleteServerById: (server: ServerRecord) => Promise<void>;
   confirmDeleteServer: () => Promise<void>;
   cancelDeleteServer: () => void;
@@ -189,6 +194,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       return true;
     }
   })(),
+  safeMode: (() => {
+    try {
+      return window.localStorage.getItem("hostdeck_safe_mode") === "1";
+    } catch {
+      return false;
+    }
+  })(),
+  updateInfo: null,
 
   setActiveSection: (activeSection) =>
     set((s) => ({
@@ -258,7 +271,46 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ hideIps: next });
   },
 
+  toggleSafeMode: () => {
+    const next = !get().safeMode;
+    try {
+      window.localStorage.setItem("hostdeck_safe_mode", next ? "1" : "0");
+    } catch {
+      // ignore
+    }
+    set({ safeMode: next });
+    const lang = get().lang;
+    get().pushToast(
+      next ? "warning" : "info",
+      next
+        ? lang === "vi"
+          ? "Đã bật chế độ Chỉ đọc (Safe Mode): khóa các thao tác xóa/dừng."
+          : "Read-only Safe Mode enabled: destructive actions are blocked."
+        : lang === "vi"
+          ? "Đã tắt chế độ Chỉ đọc (Safe Mode)."
+          : "Safe Mode disabled."
+    );
+  },
+
+  checkAppUpdate: async () => {
+    try {
+      const info = await api.appCheckUpdate();
+      set({ updateInfo: info });
+    } catch {
+      // offline or rate-limited; stay silent
+    }
+  },
+
   deleteServerById: async (server) => {
+    if (get().safeMode) {
+      get().pushToast(
+        "warning",
+        get().lang === "vi"
+          ? "Đang bật chế độ Chỉ đọc (Safe Mode). Tắt nút khiên trên thanh tiêu đề để xóa VPS."
+          : "Safe Mode is active. Turn off the shield toggle to delete servers."
+      );
+      return;
+    }
     set({ deleteConfirmServer: server });
   },
 
@@ -266,6 +318,16 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   askConfirm: (opts) =>
     new Promise<boolean>((resolve) => {
+      if (opts.danger && get().safeMode) {
+        get().pushToast(
+          "warning",
+          get().lang === "vi"
+            ? "Chế độ Chỉ đọc (Safe Mode) đang chặn thao tác nguy hiểm này."
+            : "Safe Mode blocked this destructive action."
+        );
+        resolve(false);
+        return;
+      }
       const prev = get().confirmDialog;
       if (prev) prev.resolve(false);
       set({ confirmDialog: { ...opts, resolve } });

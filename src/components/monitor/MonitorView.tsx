@@ -20,6 +20,9 @@ import {
   Pencil,
   Trash2,
   ArrowUpDown,
+  Activity,
+  Search,
+  Skull,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -101,6 +104,9 @@ export const MonitorView: React.FC = () => {
   const [quickCmd, setQuickCmd] = useState("uptime && free -h && df -h /");
   const [quickCmdRunning, setQuickCmdRunning] = useState(false);
   const [quickCmdOut, setQuickCmdOut] = useState<string | null>(null);
+  const [procModalOpen, setProcModalOpen] = useState(false);
+  const [procQuery, setProcQuery] = useState("");
+  const [killingPid, setKillingPid] = useState<number | null>(null);
 
   const historyLimit = range === "15m" ? 20 : range === "1h" ? 40 : range === "6h" ? 80 : 120;
 
@@ -236,6 +242,34 @@ export const MonitorView: React.FC = () => {
       pushToast("error", extractErrorMessage(err));
     } finally {
       setBusyContainer(null);
+    }
+  };
+
+  const handleKillProcess = async (pid: number, command: string, force: boolean) => {
+    if (!server) return;
+    const ok = await useAppStore.getState().askConfirm({
+      title: force
+        ? lang === "vi"
+          ? `Buộc dừng tiến trình #${pid}?`
+          : `Force kill PID #${pid}?`
+        : lang === "vi"
+        ? `Dừng tiến trình #${pid}?`
+        : `Stop PID #${pid}?`,
+      message: `${force ? "SIGKILL (-9)" : "SIGTERM (-15)"} · ${command}`,
+      confirmLabel: force ? "SIGKILL" : "SIGTERM",
+      danger: true,
+    });
+    if (!ok) return;
+    setKillingPid(pid);
+    try {
+      const msg = await api.processKill(server.id, pid, force);
+      pushToast("success", msg);
+      const fresh = await api.collectServerMetrics(server.id);
+      setServerMetrics(server.id, fresh);
+    } catch (err) {
+      pushToast("error", extractErrorMessage(err));
+    } finally {
+      setKillingPid(null);
     }
   };
 
@@ -416,6 +450,20 @@ export const MonitorView: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setProcQuery("");
+              setProcModalOpen(true);
+            }}
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-secondary px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary-hover"
+          >
+            <Activity className="size-3.5 text-muted" />
+            <span>
+              {lang === "vi" ? "Tiến trình" : "Processes"}
+              {metrics?.processes?.length ? ` (${metrics.processes.length})` : ""}
+            </span>
+          </button>
           <button
             type="button"
             onClick={() => setActiveSection("files")}
@@ -904,10 +952,131 @@ export const MonitorView: React.FC = () => {
               </button>
             </form>
             {quickCmdOut !== null && (
-              <pre className="term-panel max-h-72 overflow-auto whitespace-pre-wrap rounded-xl p-4 text-xs leading-relaxed">
+              <pre className="term-panel max-h-72 overflow-auto whitespace-pre-wrap rounded-xl p-4 text-xs leading-relaxed text-[#e6edf3]">
                 {quickCmdOut}
               </pre>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Process Manager Modal */}
+      {procModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+          onClick={() => setProcModalOpen(false)}
+        >
+          <div
+            className="flex max-h-[82vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <Activity className="size-4 text-primary" />
+                <h3 className="text-sm font-semibold text-foreground">
+                  {lang === "vi"
+                    ? `Tiến trình đang chạy · ${server.name}`
+                    : `Running Processes · ${server.name}`}
+                </h3>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted" />
+                  <input
+                    type="text"
+                    value={procQuery}
+                    onChange={(e) => setProcQuery(e.target.value)}
+                    placeholder={lang === "vi" ? "Lọc PID, user, lệnh..." : "Filter PID, user, command..."}
+                    className="np-input h-8 w-56 rounded-lg pl-8 pr-2.5 text-xs"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setProcModalOpen(false)}
+                  aria-label={t("common.close")}
+                  className="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted hover:bg-item-hover hover:text-foreground"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-auto">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="sticky top-0 z-10 bg-surface">
+                  <tr className="border-b border-border text-[11px] font-medium text-muted">
+                    <th className="px-4 py-2.5">PID</th>
+                    <th className="px-3 py-2.5">User</th>
+                    <th className="px-3 py-2.5 text-right">CPU %</th>
+                    <th className="px-3 py-2.5 text-right">RAM %</th>
+                    <th className="px-3 py-2.5">{lang === "vi" ? "Lệnh" : "Command"}</th>
+                    <th className="px-4 py-2.5 text-right">{lang === "vi" ? "Thao tác" : "Action"}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {(metrics?.processes ?? [])
+                    .filter((p) => {
+                      const q = procQuery.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        String(p.pid).includes(q) ||
+                        p.user.toLowerCase().includes(q) ||
+                        p.command.toLowerCase().includes(q)
+                      );
+                    })
+                    .map((p) => {
+                      const busy = killingPid === p.pid;
+                      return (
+                        <tr key={p.pid} className="hover:bg-surface-hover">
+                          <td className="px-4 py-2 font-mono-code font-medium tabular-nums text-foreground">
+                            {p.pid}
+                          </td>
+                          <td className="px-3 py-2 font-mono-code text-muted">{p.user}</td>
+                          <td className="px-3 py-2 text-right font-mono-code tabular-nums text-foreground">
+                            {p.cpuPct.toFixed(1)}%
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono-code tabular-nums text-foreground">
+                            {p.memPct.toFixed(1)}%
+                          </td>
+                          <td className="max-w-[360px] truncate px-3 py-2 font-mono-code text-muted" title={p.command}>
+                            {p.command}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-2 text-right">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleKillProcess(p.pid, p.command, false)}
+                                className="np-btn h-7 cursor-pointer rounded-md px-2 text-[11px] font-medium disabled:opacity-50"
+                                title="SIGTERM (-15)"
+                              >
+                                {busy ? <Loader2 className="size-3 animate-spin" /> : "Stop"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleKillProcess(p.pid, p.command, true)}
+                                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md bg-danger-bg px-2 text-[11px] font-medium text-danger hover:bg-danger-bg-hover disabled:opacity-50"
+                                title="SIGKILL (-9)"
+                              >
+                                <Skull className="size-3" />
+                                <span>Kill</span>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  {(metrics?.processes ?? []).length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="py-10 text-center text-muted">
+                        {lang === "vi" ? "Chưa có dữ liệu tiến trình." : "No process data yet."}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
