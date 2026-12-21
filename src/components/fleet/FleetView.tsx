@@ -16,12 +16,47 @@ import {
 import { useAppStore } from "../../stores/appStore";
 import { useT } from "../../lib/i18n";
 import { api } from "../../lib/api";
-import { extractErrorMessage } from "../../lib/format";
-import type { ServerRecord } from "../../lib/types";
+import { extractErrorMessage, formatBytes } from "../../lib/format";
+import type { DiskPartition, ServerMetrics, ServerRecord } from "../../lib/types";
 import { CustomSelect, ProgressBar, StatusBadge } from "../ui/Primitives";
 import { SshConfigImportModal } from "./SshConfigImportModal";
+import { useFleetMetrics } from "./useFleetMetrics";
+
+const FleetResourceUsage: React.FC<{ percent: number; detail?: string; title?: string }> = ({ percent, detail, title }) => {
+  const value = Math.max(0, Math.min(100, percent));
+  return (
+    <div className="w-full min-w-0 space-y-1.5 md:w-[130px]" title={title}>
+      <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+        {detail && <span className="text-muted">{detail}</span>}
+        <span className={`ml-auto shrink-0 ${value >= 85 ? "font-medium text-error-strong" : "text-foreground"}`}>{value.toFixed(0)}%</span>
+      </div>
+      <div className="w-full">
+        <ProgressBar value={value} />
+      </div>
+    </div>
+  );
+};
+
+const FleetMemoryUsage: React.FC<{ metrics: ServerMetrics }> = ({ metrics }) => {
+  if (metrics.memTotalMb <= 0) return <span className="text-xs text-muted">—</span>;
+  return <FleetResourceUsage
+    percent={metrics.memUsedMb / metrics.memTotalMb * 100}
+    detail={`${formatBytes(metrics.memUsedMb * 1048576)} / ${formatBytes(metrics.memTotalMb * 1048576)}`}
+  />;
+};
+
+const FleetDiskUsage: React.FC<{ disks: DiskPartition[]; lang: "vi" | "en" }> = ({ disks, lang }) => {
+  const disk = disks.find((partition) => partition.mountPoint === "/") ?? disks[0];
+  if (!disk || disk.totalBytes <= 0) return <span className="text-xs text-muted">—</span>;
+  return <FleetResourceUsage
+    percent={disk.usedPct}
+    detail={`${formatBytes(disk.usedBytes)} / ${formatBytes(disk.totalBytes)}`}
+    title={`${lang === "vi" ? "Phân vùng" : "Mount"}: ${disk.mountPoint}`}
+  />;
+};
 
 export const FleetView: React.FC = () => {
+  useFleetMetrics();
   const {
     servers,
     metricsByServer,
@@ -240,7 +275,9 @@ export const FleetView: React.FC = () => {
                 <tr className="border-b border-border text-xs font-medium text-muted">
                   <th className="px-4 py-2.5">{lang === "vi" ? "Máy chủ" : "Server"}</th>
                   <th className="px-3 py-2.5 whitespace-nowrap">{lang === "vi" ? "Trạng thái" : "Status"}</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">CPU · RAM</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">CPU</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">RAM</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">{lang === "vi" ? "Ổ đĩa" : "Disk"}</th>
                   <th className="hidden px-3 py-2.5 whitespace-nowrap 2xl:table-cell">OS</th>
                   <th className="px-4 py-2.5 text-right whitespace-nowrap"></th>
                 </tr>
@@ -249,11 +286,6 @@ export const FleetView: React.FC = () => {
                 {filtered.map((srv) => {
                   const isBusy = busyId === srv.id;
                   const live = metricsByServer[srv.id];
-                  const cpuPct = live?.cpuPct ?? 0;
-                  const ramPct =
-                    live && live.memTotalMb > 0
-                      ? Math.round((live.memUsedMb / live.memTotalMb) * 100)
-                      : 0;
                   const dockerCount = dockerCountByServer[srv.id];
 
                   return (
@@ -300,21 +332,27 @@ export const FleetView: React.FC = () => {
                         </div>
                       </td>
 
-                      <td className="w-36 px-3 py-3 align-middle whitespace-nowrap">
+                      <td className="px-3 py-3 align-middle whitespace-nowrap">
                         {srv.connected && live ? (
-                          <div className="space-y-1.5">
-                            <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
-                              <span
-                                className={`font-medium ${
-                                  cpuPct >= 85 ? "text-error-strong" : "text-foreground"
-                                }`}
-                              >
-                                {cpuPct.toFixed(0)}%
-                              </span>
-                              <span className="text-muted">RAM {ramPct}%</span>
-                            </div>
-                            <ProgressBar value={cpuPct} />
-                          </div>
+                          <FleetResourceUsage percent={live.cpuPct} detail={live.cpuCores > 0 ? `${live.cpuCores} vCPU` : undefined} />
+                        ) : (
+                          <span className="text-xs text-muted">
+                            {srv.connected ? (lang === "vi" ? "Đang lấy số liệu…" : "Loading metrics…") : "—"}
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="px-3 py-3 align-middle whitespace-nowrap">
+                        {srv.connected && live ? (
+                          <FleetMemoryUsage metrics={live} />
+                        ) : (
+                          <span className="text-xs text-muted">—</span>
+                        )}
+                      </td>
+
+                      <td className="px-3 py-3 align-middle whitespace-nowrap">
+                        {srv.connected && live ? (
+                          <FleetDiskUsage disks={live.disks} lang={lang} />
                         ) : (
                           <span className="text-xs text-muted">—</span>
                         )}
@@ -412,11 +450,18 @@ export const FleetView: React.FC = () => {
                     </StatusBadge>
                   </div>
 
+                  {srv.connected && !live && (
+                    <p className="text-xs text-muted">{lang === "vi" ? "Đang lấy số liệu…" : "Loading metrics…"}</p>
+                  )}
                   {live && srv.connected && (
-                    <p className="text-xs tabular-nums text-muted">
-                      CPU {live.cpuPct.toFixed(0)}% · RAM{" "}
-                      {live.memTotalMb > 0 ? Math.round((live.memUsedMb / live.memTotalMb) * 100) : 0}%
-                    </p>
+                    <div className="grid grid-cols-[3rem_minmax(0,1fr)] items-center gap-x-3 gap-y-3 text-xs text-muted">
+                      <span>CPU</span>
+                      <FleetResourceUsage percent={live.cpuPct} detail={live.cpuCores > 0 ? `${live.cpuCores} vCPU` : undefined} />
+                      <span>RAM</span>
+                      <FleetMemoryUsage metrics={live} />
+                      <span>{lang === "vi" ? "Ổ đĩa" : "Disk"}</span>
+                      <FleetDiskUsage disks={live.disks} lang={lang} />
+                    </div>
                   )}
 
                   <div className="flex items-center gap-1.5">

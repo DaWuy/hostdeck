@@ -50,6 +50,11 @@ const DICT: Record<string, { vi: string; en: string }> = {
   "sec.deploy": { vi: "Deploy & Uptime", en: "Deploy & Uptime" },
   "sec.database": { vi: "Database", en: "Database" },
   "tabs.newTab": { vi: "Mở tab", en: "New tab" },
+  "tabs.close": { vi: "Đóng tab", en: "Close tab" },
+  "tabs.closeOthers": { vi: "Đóng các tab khác", en: "Close other tabs" },
+  "tabs.closeRight": { vi: "Đóng các tab bên phải", en: "Close tabs to the right" },
+  "tabs.closeAll": { vi: "Đóng tất cả", en: "Close all tabs" },
+  "tabs.closeAllHint": { vi: "Trở về tab Máy chủ", en: "Return to the Servers tab" },
 
   // Status bar
   "status.connectedNodes": { vi: "online", en: "online" },
