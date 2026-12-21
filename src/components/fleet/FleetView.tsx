@@ -61,6 +61,7 @@ export const FleetView: React.FC = () => {
     servers,
     metricsByServer,
     dockerCountByServer,
+    connectingServerIds,
     setSelectedServerId,
     setActiveSection,
     openAddServerModal,
@@ -284,7 +285,8 @@ export const FleetView: React.FC = () => {
               </thead>
               <tbody className="divide-y divide-border">
                 {filtered.map((srv) => {
-                  const isBusy = busyId === srv.id;
+                  const isAutoConnecting = connectingServerIds.includes(srv.id);
+                  const isBusy = busyId === srv.id || isAutoConnecting;
                   const live = metricsByServer[srv.id];
                   const dockerCount = dockerCountByServer[srv.id];
 
@@ -321,8 +323,8 @@ export const FleetView: React.FC = () => {
 
                       <td className="px-3 py-3 align-middle whitespace-nowrap">
                         <div className="flex items-center gap-2">
-                          <StatusBadge tone={srv.connected ? "success" : "neutral"}>
-                            {srv.connected ? "Online" : "Offline"}
+                          <StatusBadge tone={isAutoConnecting ? "warning" : srv.connected ? "success" : "neutral"}>
+                            {isAutoConnecting ? (lang === "vi" ? "Đang kết nối…" : "Connecting…") : srv.connected ? "Online" : "Offline"}
                           </StatusBadge>
                           {srv.connected && srv.latencyMs !== null && (
                             <span className="text-xs tabular-nums text-muted">
@@ -386,7 +388,7 @@ export const FleetView: React.FC = () => {
                               <Plug className="size-3.5 text-primary" />
                             )}
                             <span>
-                              {srv.connected ? t("common.disconnect") : t("common.connect")}
+                              {isAutoConnecting ? (lang === "vi" ? "Đang kết nối…" : "Connecting…") : srv.connected ? t("common.disconnect") : t("common.connect")}
                             </span>
                           </button>
 
@@ -432,7 +434,8 @@ export const FleetView: React.FC = () => {
           {/* Mobile Card List (< md) */}
           <div className="divide-y divide-border md:hidden">
             {filtered.map((srv) => {
-              const isBusy = busyId === srv.id;
+              const isAutoConnecting = connectingServerIds.includes(srv.id);
+              const isBusy = busyId === srv.id || isAutoConnecting;
               const live = metricsByServer[srv.id];
               return (
                 <div key={srv.id} className="space-y-2.5 p-3.5">
@@ -445,8 +448,8 @@ export const FleetView: React.FC = () => {
                           : `${srv.host}:${srv.port} · ${srv.groupName}`}
                       </p>
                     </div>
-                    <StatusBadge tone={srv.connected ? "success" : "neutral"}>
-                      {srv.connected ? "Online" : "Offline"}
+                    <StatusBadge tone={isAutoConnecting ? "warning" : srv.connected ? "success" : "neutral"}>
+                      {isAutoConnecting ? (lang === "vi" ? "Đang kết nối…" : "Connecting…") : srv.connected ? "Online" : "Offline"}
                     </StatusBadge>
                   </div>
 
@@ -471,7 +474,8 @@ export const FleetView: React.FC = () => {
                       onClick={() => void handleConnectToggle(srv)}
                       className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-secondary px-3 text-xs font-medium text-foreground hover:bg-secondary-hover"
                     >
-                      {srv.connected ? t("common.disconnect") : t("common.connect")}
+                      {isAutoConnecting && <Loader2 className="size-3.5 animate-spin" />}
+                      {isAutoConnecting ? (lang === "vi" ? "Đang kết nối…" : "Connecting…") : srv.connected ? t("common.disconnect") : t("common.connect")}
                     </button>
                     <button
                       type="button"

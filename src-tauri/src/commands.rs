@@ -103,8 +103,11 @@ pub async fn vault_setup(
     let key = derive_master_key(&master_password, &salt)?;
     let (v_ct, v_nonce) = create_verifier(&key)?;
     state.db.init_vault_meta(&salt, &v_ct, &v_nonce)?;
-    hydrate_and_autostart_mcp(&state, &key).await;
     state.vault.set_key(key)?;
+    state.ssh_pool.resume();
+    if let Ok(key) = state.vault.get_key() {
+        hydrate_and_autostart_mcp(&state, &key).await;
+    }
     state
         .db
         .log_audit(None, "vault.setup", "local", "ok", "Encrypted local vault created");
@@ -125,6 +128,7 @@ pub async fn vault_unlock(
     let key = derive_master_key(&master_password, &salt)?;
     verify_key(&key, &v_ct, &v_nonce)?;
     state.vault.set_key(key)?;
+    state.ssh_pool.resume();
     if let Ok(k) = state.vault.get_key() {
         hydrate_and_autostart_mcp(&state, &k).await;
     }
@@ -139,10 +143,11 @@ pub async fn vault_unlock(
 
 #[tauri::command]
 pub async fn vault_lock(state: State<'_, AppState>) -> AppResult<VaultStatus> {
+    state.vault.lock();
+    state.ssh_pool.pause();
     state.tunnels.stop_all();
     state.terminals.close_all().await;
     state.ssh_pool.disconnect_all().await;
-    state.vault.lock();
     state
         .db
         .log_audit(None, "vault.lock", "local", "ok", "Vault locked and sessions closed");

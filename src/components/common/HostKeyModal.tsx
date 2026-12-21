@@ -21,7 +21,9 @@ export const HostKeyModal: React.FC = () => {
         hostKeyPrompt.action === "connect"
           ? await api.connectServer(hostKeyPrompt.serverId, true)
           : await api.testConnection(hostKeyPrompt.serverId, true);
+      if (!useAppStore.getState().vault.unlocked || useAppStore.getState().hostKeyPrompt !== hostKeyPrompt) return;
       await refreshServers();
+      if (useAppStore.getState().hostKeyPrompt !== hostKeyPrompt) return;
       setHostKeyPrompt(null);
       if (res.ok) {
         pushToast(
@@ -34,7 +36,9 @@ export const HostKeyModal: React.FC = () => {
         pushToast("error", res.message);
       }
     } catch (err) {
-      pushToast("error", extractErrorMessage(err));
+      if (useAppStore.getState().vault.unlocked && useAppStore.getState().hostKeyPrompt === hostKeyPrompt) {
+        pushToast("error", extractErrorMessage(err));
+      }
     } finally {
       setBusy(false);
     }
