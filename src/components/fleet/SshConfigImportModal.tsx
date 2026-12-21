@@ -27,7 +27,7 @@ export const SshConfigImportModal: React.FC<Props> = ({ onClose }) => {
         setCandidates(list);
         const init: Record<number, boolean> = {};
         list.forEach((_, idx) => {
-          init[idx] = true;
+          init[idx] = !list[idx].unsupportedProxy;
         });
         setSelected(init);
       })
@@ -42,7 +42,7 @@ export const SshConfigImportModal: React.FC<Props> = ({ onClose }) => {
     };
   }, [pushToast]);
 
-  const chosen = candidates.filter((_, idx) => selected[idx]);
+  const chosen = candidates.filter((candidate, idx) => selected[idx] && !candidate.unsupportedProxy);
 
   const handleImport = async () => {
     if (chosen.length === 0) return;
@@ -120,6 +120,7 @@ export const SshConfigImportModal: React.FC<Props> = ({ onClose }) => {
                     <div className="flex min-w-0 items-center gap-2.5">
                       <input
                         type="checkbox"
+                        disabled={c.unsupportedProxy}
                         checked={!!selected[idx]}
                         onChange={(e) =>
                           setSelected((prev) => ({ ...prev, [idx]: e.target.checked }))
@@ -131,6 +132,12 @@ export const SshConfigImportModal: React.FC<Props> = ({ onClose }) => {
                         <div className="truncate font-mono-code text-[11px] text-muted">
                           {c.username}@{c.host}:{c.port}
                         </div>
+                        {c.cloudflareTunnel && <div className="text-primary">Cloudflare Tunnel / Access</div>}
+                        {c.unsupportedProxy && (
+                          <div className="text-warning">
+                            {lang === "vi" ? "Cấu hình proxy phức tạp hoặc chưa hỗ trợ — cần thêm VPS thủ công." : "Unsupported or complex proxy config — add this server manually."}
+                          </div>
+                        )}
                       </div>
                     </div>
                     {c.hasIdentityContent && (

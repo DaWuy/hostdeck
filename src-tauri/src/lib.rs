@@ -370,6 +370,8 @@ mod integration_tests {
                         passphrase: None,
                         ssh_key_id: None,
                         jump_server_id: None,
+                        cloudflare_tunnel: false,
+                        cloudflared_path: None,
                         notes: String::new(),
                     },
                     &master_key,

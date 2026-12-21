@@ -373,6 +373,12 @@ impl SshPool {
         >,
     > {
         Box::pin(async move {
+            super::cloudflare::validate_config(
+                secrets.cloudflare_tunnel,
+                &secrets.host,
+                secrets.jump_server_id.as_deref(),
+            )
+            .map_err(EstablishError::Other)?;
             if depth > 3 {
                 return Err(EstablishError::Other(AppError::Ssh(
                     "Jump host chain too deep (max 3 hops)".into(),
@@ -394,7 +400,21 @@ impl SshPool {
                 outcome: Arc::clone(&outcome_slot),
             };
 
-            let connect_res = if let Some(ref jump_id) = secrets.jump_server_id {
+            let mut cloudflare_attempt = None;
+            let connect_res = if secrets.cloudflare_tunnel {
+                let (stream, attempt) = super::cloudflare::CloudflareStream::spawn(
+                    &secrets.host,
+                    secrets.cloudflared_path.as_deref(),
+                )
+                .map_err(EstablishError::Other)?;
+                cloudflare_attempt = Some(attempt);
+                tokio::time::timeout(
+                    Duration::from_secs(180),
+                    client::connect_stream(config, stream, handler),
+                ).await.map_err(|_| EstablishError::Other(AppError::Ssh(
+                    "Cloudflare connection timed out after 180 seconds. Complete the Access login in your browser and check the tunnel's SSH route and Access policy.".into(),
+                )))?
+            } else if let Some(ref jump_id) = secrets.jump_server_id {
                 if !jump_id.is_empty() && jump_id != &secrets.id {
                     let jump_secrets = db
                         .get_server_secrets(jump_id)
@@ -471,8 +491,12 @@ impl SshPool {
                             }
                         }
                     }
+                    let detail = cloudflare_attempt.as_ref().map(|attempt| format!(
+                        " via Cloudflare Access. Complete the browser login and check the SSH route/policy. {}",
+                        attempt.diagnostics(),
+                    )).unwrap_or_default();
                     return Err(EstablishError::Other(AppError::Ssh(format!(
-                        "Failed to connect to {}:{}: {err}",
+                        "Failed to connect to {}:{}: {err}{detail}",
                         secrets.host, secrets.port
                     ))));
                 }
@@ -567,6 +591,9 @@ impl SshPool {
                 ))));
             }
 
+            if let Some(attempt) = cloudflare_attempt.as_mut() {
+                attempt.release();
+            }
             Ok((handle, presented_fp))
         })
     }
