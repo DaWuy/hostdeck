@@ -25,12 +25,14 @@ import { useFleetMetrics } from "./useFleetMetrics";
 const FleetResourceUsage: React.FC<{ percent: number; detail?: string; title?: string }> = ({ percent, detail, title }) => {
   const value = Math.max(0, Math.min(100, percent));
   return (
-    <div className="w-full min-w-0 space-y-1.5 md:w-44" title={title}>
-      <div className="flex items-center justify-between gap-3 text-xs tabular-nums">
-        {detail && <span className="min-w-0 truncate text-muted" title={detail}>{detail}</span>}
-        <span className={`shrink-0 ${value >= 85 ? "font-medium text-error-strong" : "text-foreground"}`}>{value.toFixed(0)}%</span>
+    <div className="w-full min-w-0 space-y-1.5 md:w-[130px]" title={title}>
+      <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+        {detail && <span className="text-muted">{detail}</span>}
+        <span className={`ml-auto shrink-0 ${value >= 85 ? "font-medium text-error-strong" : "text-foreground"}`}>{value.toFixed(0)}%</span>
       </div>
-      <ProgressBar value={value} />
+      <div className="w-full">
+        <ProgressBar value={value} />
+      </div>
     </div>
   );
 };
@@ -332,7 +334,7 @@ export const FleetView: React.FC = () => {
 
                       <td className="px-3 py-3 align-middle whitespace-nowrap">
                         {srv.connected && live ? (
-                          <FleetResourceUsage percent={live.cpuPct} />
+                          <FleetResourceUsage percent={live.cpuPct} detail={live.cpuCores > 0 ? `${live.cpuCores} vCPU` : undefined} />
                         ) : (
                           <span className="text-xs text-muted">
                             {srv.connected ? (lang === "vi" ? "Đang lấy số liệu…" : "Loading metrics…") : "—"}
@@ -454,7 +456,7 @@ export const FleetView: React.FC = () => {
                   {live && srv.connected && (
                     <div className="grid grid-cols-[3rem_minmax(0,1fr)] items-center gap-x-3 gap-y-3 text-xs text-muted">
                       <span>CPU</span>
-                      <FleetResourceUsage percent={live.cpuPct} />
+                      <FleetResourceUsage percent={live.cpuPct} detail={live.cpuCores > 0 ? `${live.cpuCores} vCPU` : undefined} />
                       <span>RAM</span>
                       <FleetMemoryUsage metrics={live} />
                       <span>{lang === "vi" ? "Ổ đĩa" : "Disk"}</span>
