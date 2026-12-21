@@ -997,7 +997,7 @@ async fn handle_connection(
                 "result": {
                     "protocolVersion": negotiated,
                     "capabilities": { "tools": {} },
-                    "serverInfo": { "name": "Hostdeck", "version": "1.1.0" }
+                    "serverInfo": { "name": "Hostdeck", "version": env!("CARGO_PKG_VERSION") }
                 }
             })
         }

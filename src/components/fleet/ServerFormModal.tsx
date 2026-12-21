@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from "react";
-import { X, Save, KeyRound, Lock, GitFork, Loader2, Trash2 } from "lucide-react";
+import { X, Save, KeyRound, Lock, GitFork, Loader2, Trash2, FolderOpen } from "lucide-react";
+import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import type { AuthType, ServerRecord, UpsertServerInput } from "../../lib/types";
 import { useAppStore } from "../../stores/appStore";
 import { useT } from "../../lib/i18n";
 import { api } from "../../lib/api";
 import { extractErrorMessage } from "../../lib/format";
+import { PrivateKeyFilePicker } from "../keys/PrivateKeyFilePicker";
 import { CustomSelect } from "../ui/Primitives";
 
 interface Props {
@@ -26,13 +28,41 @@ export const ServerFormModal: React.FC<Props> = ({ initial, onClose }) => {
   const [authType, setAuthType] = useState<AuthType>(initial?.authType ?? "password");
   const [password, setPassword] = useState("");
   const [privateKey, setPrivateKey] = useState("");
+  const [readingKey, setReadingKey] = useState(false);
   const [passphrase, setPassphrase] = useState("");
   const [sshKeyId, setSshKeyId] = useState(initial?.sshKeyId ?? sshKeys[0]?.id ?? "");
   const [jumpServerId, setJumpServerId] = useState(initial?.jumpServerId ?? "");
+  const [cloudflareTunnel, setCloudflareTunnel] = useState(initial?.cloudflareTunnel ?? false);
+  const [cloudflaredPath, setCloudflaredPath] = useState(initial?.cloudflaredPath ?? "");
+  const [choosingCloudflared, setChoosingCloudflared] = useState(false);
   const [notes, setNotes] = useState(initial?.notes ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sshPaste, setSshPaste] = useState("");
+
+  const isWindows =
+    typeof navigator !== "undefined" &&
+    /Win/i.test(navigator.platform || navigator.userAgent);
+  const cloudflaredBinName = isWindows ? "cloudflared.exe" : "cloudflared";
+
+  const handleChooseCloudflared = async () => {
+    setChoosingCloudflared(true);
+    setError(null);
+    try {
+      const selected = await openFileDialog({
+        title: lang === "vi" ? `Chọn ${cloudflaredBinName}` : `Choose ${cloudflaredBinName}`,
+        multiple: false,
+        directory: false,
+        defaultPath: cloudflaredPath.trim() || undefined,
+        ...(isWindows ? { filters: [{ name: "cloudflared", extensions: ["exe"] }] } : {}),
+      });
+      if (typeof selected === "string") setCloudflaredPath(selected);
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setChoosingCloudflared(false);
+    }
+  };
 
   const handleParseSshPaste = async () => {
     const raw = sshPaste.trim();
@@ -85,14 +115,16 @@ export const ServerFormModal: React.FC<Props> = ({ initial, onClose }) => {
       groupName: groupName.trim() || "Production",
       tags,
       host: host.trim(),
-      port: parsedPort,
+      port: cloudflareTunnel ? 22 : parsedPort,
       username: username.trim(),
       authType,
       password: authType === "password" && password ? password : null,
       privateKey: authType === "key" && privateKey.trim() ? privateKey.trim() : null,
       passphrase: authType === "key" && passphrase ? passphrase : null,
       sshKeyId: authType === "saved_key" ? sshKeyId || null : null,
-      jumpServerId: jumpServerId || null,
+      jumpServerId: cloudflareTunnel ? null : jumpServerId || null,
+      cloudflareTunnel,
+      cloudflaredPath: cloudflareTunnel ? cloudflaredPath.trim() || null : null,
       notes,
     };
 
@@ -208,16 +240,70 @@ export const ServerFormModal: React.FC<Props> = ({ initial, onClose }) => {
             </div>
           </div>
 
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-foreground">
+              {lang === "vi" ? "Kiểu kết nối" : "Connection type"}
+            </label>
+            <CustomSelect
+              value={cloudflareTunnel ? "cloudflare" : "direct"}
+              onChange={(value) => {
+                setCloudflareTunnel(value === "cloudflare");
+                if (value === "cloudflare") {
+                  setJumpServerId("");
+                  setPort("22");
+                }
+              }}
+              align="left"
+              options={[
+                { value: "direct", label: lang === "vi" ? "SSH trực tiếp / Jump Host" : "Direct SSH / Jump Host" },
+                { value: "cloudflare", label: "Cloudflare Tunnel / Access" },
+              ]}
+            />
+          </div>
+
+          {cloudflareTunnel && (
+            <div className="space-y-2 rounded-xl border border-border bg-background p-3">
+              <p className="text-xs text-muted">
+                {lang === "vi"
+                  ? "Dùng hostname SSH; đăng nhập Access khi trình duyệt mở."
+                  : "Use your SSH hostname; sign in to Access when the browser opens."}
+              </p>
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-foreground">
+                  {lang === "vi" ? "File Cloudflared" : "Cloudflared file"}
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    aria-label={lang === "vi" ? `Đường dẫn ${cloudflaredBinName}` : `${cloudflaredBinName} path`}
+                    value={cloudflaredPath}
+                    onChange={(e) => setCloudflaredPath(e.target.value)}
+                    placeholder={lang === "vi" ? `Chọn file ${cloudflaredBinName} (tùy chọn)…` : `Choose ${cloudflaredBinName} (optional)…`}
+                    className={`${inputCls} min-w-0 flex-1`}
+                  />
+                  <button
+                    type="button"
+                    disabled={busy || choosingCloudflared}
+                    onClick={() => void handleChooseCloudflared()}
+                    className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 text-sm text-foreground hover:bg-surface-hover disabled:opacity-50"
+                  >
+                    {choosingCloudflared ? <Loader2 className="size-4 animate-spin" /> : <FolderOpen className="size-4" />}
+                    {lang === "vi" ? "Chọn file" : "Browse"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-12 gap-3">
             <div className="col-span-12 sm:col-span-6">
               <label className="mb-1.5 block text-sm font-medium text-foreground">
-                {lang === "vi" ? "Địa chỉ IP / Hostname *" : "Hostname / IP *"}
+                {cloudflareTunnel ? "Cloudflare SSH Hostname *" : lang === "vi" ? "Địa chỉ IP / Hostname *" : "Hostname / IP *"}
               </label>
               <input
                 required
                 value={host}
                 onChange={(e) => setHost(e.target.value)}
-                placeholder="128.199.64.12"
+                placeholder={cloudflareTunnel ? "ssh.tenmien.com" : "128.199.64.12"}
                 className={`${inputCls} font-mono-code`}
               />
             </div>
@@ -228,6 +314,7 @@ export const ServerFormModal: React.FC<Props> = ({ initial, onClose }) => {
               <input
                 required
                 type="number"
+                disabled={cloudflareTunnel}
                 value={port}
                 onChange={(e) => setPort(e.target.value)}
                 className={`${inputCls} font-mono-code tabular-nums`}
@@ -255,7 +342,7 @@ export const ServerFormModal: React.FC<Props> = ({ initial, onClose }) => {
               {[
                 { id: "password" as const, label: lang === "vi" ? "Mật khẩu" : "Password", icon: Lock },
                 { id: "saved_key" as const, label: lang === "vi" ? "Khóa trong két" : "Vault SSH Key", icon: KeyRound },
-                { id: "key" as const, label: lang === "vi" ? "Dán Private Key" : "Inline Key", icon: KeyRound },
+                { id: "key" as const, label: "Private Key", icon: KeyRound },
               ].map((opt) => {
                 const Icon = opt.icon;
                 const active = authType === opt.id;
@@ -329,9 +416,17 @@ export const ServerFormModal: React.FC<Props> = ({ initial, onClose }) => {
 
           {authType === "key" && (
             <div className="space-y-3">
+              <PrivateKeyFilePicker
+                lang={lang} reading={readingKey} disabled={busy}
+                onReadingChange={setReadingKey} onError={setError}
+                onLoaded={(content) => {
+                  setPrivateKey(content);
+                  pushToast("success", lang === "vi" ? "Đã đọc file private key." : "Private key file loaded.");
+                }}
+              />
               <div>
                 <label className="mb-1.5 block text-sm font-medium text-foreground">
-                  OpenSSH / PEM Private Key{" "}
+                  OpenSSH / PEM / PuTTY Private Key{" "}
                   <span className="font-normal text-muted">
                     {initial?.hasPrivateKey
                       ? lang === "vi"
@@ -364,7 +459,7 @@ export const ServerFormModal: React.FC<Props> = ({ initial, onClose }) => {
           )}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
+            <div className={cloudflareTunnel ? "hidden" : ""}>
               <label className="mb-1.5 flex items-center gap-1.5 text-sm font-medium text-foreground">
                 <GitFork className="size-4 text-muted" />
                 <span>Jump Host / Bastion</span>
@@ -443,7 +538,7 @@ export const ServerFormModal: React.FC<Props> = ({ initial, onClose }) => {
               </button>
               <button
                 type="submit"
-                disabled={busy}
+                disabled={busy || readingKey || choosingCloudflared}
                 className="inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:opacity-50"
               >
                 {busy ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}

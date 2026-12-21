@@ -26,6 +26,8 @@ pub struct AppSettings {
     pub confirm_dangerous_commands: bool,
     #[serde(default)]
     pub minimize_to_tray: bool,
+    #[serde(default)]
+    pub auto_connect_on_unlock: bool,
 }
 
 impl Default for AppSettings {
@@ -37,6 +39,7 @@ impl Default for AppSettings {
             default_ssh_timeout_secs: 15,
             confirm_dangerous_commands: true,
             minimize_to_tray: false,
+            auto_connect_on_unlock: false,
         }
     }
 }
@@ -107,6 +110,10 @@ pub struct PortableServer {
     pub passphrase_plain: Option<String>,
     pub ssh_key_id: Option<String>,
     pub jump_server_id: Option<String>,
+    #[serde(default)]
+    pub cloudflare_tunnel: bool,
+    #[serde(default)]
+    pub cloudflared_path: Option<String>,
     pub host_key_fp: Option<String>,
     pub os_info: Option<String>,
     pub notes: String,

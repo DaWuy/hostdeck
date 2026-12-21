@@ -20,6 +20,9 @@ pub struct ServerRecord {
     pub auth_type: String,
     pub ssh_key_id: Option<String>,
     pub jump_server_id: Option<String>,
+    #[serde(default)]
+    pub cloudflare_tunnel: bool,
+    pub cloudflared_path: Option<String>,
     pub host_key_fingerprint: Option<String>,
     pub os_info: Option<String>,
     pub notes: String,
@@ -48,6 +51,9 @@ pub struct UpsertServerInput {
     pub passphrase: Option<String>,
     pub ssh_key_id: Option<String>,
     pub jump_server_id: Option<String>,
+    #[serde(default)]
+    pub cloudflare_tunnel: bool,
+    pub cloudflared_path: Option<String>,
     pub notes: String,
 }
 
@@ -62,6 +68,8 @@ pub struct StoredServerSecrets {
     pub auth_type: String,
     pub ssh_key_id: Option<String>,
     pub jump_server_id: Option<String>,
+    pub cloudflare_tunnel: bool,
+    pub cloudflared_path: Option<String>,
     pub host_key_fingerprint: Option<String>,
     pub secret_ct: Option<String>,
     pub secret_nonce: Option<String>,

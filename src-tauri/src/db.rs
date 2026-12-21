@@ -312,6 +312,11 @@ impl Database {
             "ALTER TABLE app_settings ADD COLUMN minimize_to_tray INTEGER NOT NULL DEFAULT 0",
             [],
         );
+        let settings_columns: Vec<String> = conn.prepare("PRAGMA table_info(app_settings)")?
+            .query_map([], |row| row.get(1))?.collect::<Result<_, _>>()?;
+        if !settings_columns.iter().any(|name| name == "auto_connect_on_unlock") {
+            conn.execute("ALTER TABLE app_settings ADD COLUMN auto_connect_on_unlock INTEGER NOT NULL DEFAULT 0", [])?;
+        }
         let _ = conn.execute(
             "ALTER TABLE backup_jobs ADD COLUMN local_dir TEXT NOT NULL DEFAULT ''",
             [],
@@ -320,6 +325,17 @@ impl Database {
             "ALTER TABLE backup_runs ADD COLUMN local_path TEXT NOT NULL DEFAULT ''",
             [],
         );
+
+        // Existing vaults default to direct SSH. Only add missing columns.
+        let columns: Vec<String> = conn.prepare("PRAGMA table_info(servers)")?
+            .query_map([], |row| row.get(1))?
+            .collect::<Result<_, _>>()?;
+        if !columns.iter().any(|name| name == "cloudflare_tunnel") {
+            conn.execute("ALTER TABLE servers ADD COLUMN cloudflare_tunnel INTEGER NOT NULL DEFAULT 0", [])?;
+        }
+        if !columns.iter().any(|name| name == "cloudflared_path") {
+            conn.execute("ALTER TABLE servers ADD COLUMN cloudflared_path TEXT", [])?;
+        }
 
         let db = Self {
             conn: Mutex::new(conn),
@@ -423,7 +439,7 @@ impl Database {
         let mut stmt = conn.prepare(
             "SELECT id, name, group_name, tags_json, host, port, username, auth_type,
                     ssh_key_id, jump_server_id, host_key_fp, os_info, notes,
-                    secret_ct IS NOT NULL, passphrase_ct IS NOT NULL, created_at, updated_at
+                    secret_ct IS NOT NULL, passphrase_ct IS NOT NULL, created_at, updated_at, cloudflare_tunnel, cloudflared_path
              FROM servers ORDER BY group_name ASC, name ASC",
         )?;
 
@@ -450,6 +466,8 @@ impl Database {
                 auth_type,
                 ssh_key_id: row.get(8)?,
                 jump_server_id: row.get(9)?,
+                cloudflare_tunnel: row.get(17)?,
+                cloudflared_path: row.get(18)?,
                 host_key_fingerprint: row.get(10)?,
                 os_info: row.get(11)?,
                 notes: row.get(12)?,
@@ -472,6 +490,10 @@ impl Database {
             return Err(AppError::InvalidInput(
                 "Name, host, and username are required.".into(),
             ));
+        }
+        crate::ssh::cloudflare::validate_config(input.cloudflare_tunnel, &input.host, input.jump_server_id.as_deref())?;
+        if input.cloudflare_tunnel {
+            crate::ssh::cloudflare::validate_executable(input.cloudflared_path.as_deref())?;
         }
         let now = Utc::now().timestamp();
         let tags_json = serde_json::to_string(&input.tags).unwrap_or_else(|_| "[]".into());
@@ -514,6 +536,9 @@ impl Database {
                         let (ct, nonce) = encrypt_string(key, pk.trim())?;
                         secret_ct = Some(ct);
                         secret_nonce = Some(nonce);
+                        // A replacement key must not inherit the previous key's passphrase.
+                        pass_ct = None;
+                        pass_nonce = None;
                     }
                 }
                 if let Some(ref pp) = input.passphrase {
@@ -538,7 +563,7 @@ impl Database {
                  SET name = ?1, group_name = ?2, tags_json = ?3, host = ?4, port = ?5,
                      username = ?6, auth_type = ?7, secret_ct = ?8, secret_nonce = ?9,
                      passphrase_ct = ?10, passphrase_nonce = ?11, ssh_key_id = ?12,
-                     jump_server_id = ?13, notes = ?14, updated_at = ?15
+                     jump_server_id = ?13, notes = ?14, updated_at = ?15, cloudflare_tunnel = ?17, cloudflared_path = ?18
                  WHERE id = ?16",
                 params![
                     input.name.trim(),
@@ -556,7 +581,9 @@ impl Database {
                     input.jump_server_id,
                     input.notes,
                     now,
-                    id
+                    id,
+                    input.cloudflare_tunnel,
+                    input.cloudflared_path.as_deref().map(str::trim).filter(|p| !p.is_empty())
                 ],
             )?;
             if changed == 0 {
@@ -569,8 +596,8 @@ impl Database {
                 "INSERT INTO servers (
                     id, name, group_name, tags_json, host, port, username, auth_type,
                     secret_ct, secret_nonce, passphrase_ct, passphrase_nonce,
-                    ssh_key_id, jump_server_id, notes, created_at, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                    ssh_key_id, jump_server_id, notes, created_at, updated_at, cloudflare_tunnel, cloudflared_path
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
                 params![
                     id,
                     input.name.trim(),
@@ -588,7 +615,9 @@ impl Database {
                     input.jump_server_id,
                     input.notes,
                     now,
-                    now
+                    now,
+                    input.cloudflare_tunnel,
+                    input.cloudflared_path.as_deref().map(str::trim).filter(|p| !p.is_empty())
                 ],
             )?;
             Ok(id)
@@ -599,7 +628,7 @@ impl Database {
         let conn = self.conn.lock().map_err(|_| AppError::Db("DB lock poisoned".into()))?;
         conn.query_row(
             "SELECT id, name, host, port, username, auth_type, ssh_key_id, jump_server_id,
-                    host_key_fp, secret_ct, secret_nonce, passphrase_ct, passphrase_nonce
+                    host_key_fp, secret_ct, secret_nonce, passphrase_ct, passphrase_nonce, cloudflare_tunnel, cloudflared_path
              FROM servers WHERE id = ?1",
             params![server_id],
             |r| {
@@ -612,6 +641,8 @@ impl Database {
                     auth_type: r.get(5)?,
                     ssh_key_id: r.get(6)?,
                     jump_server_id: r.get(7)?,
+                    cloudflare_tunnel: r.get(13)?,
+                    cloudflared_path: r.get(14)?,
                     host_key_fingerprint: r.get(8)?,
                     secret_ct: r.get(9)?,
                     secret_nonce: r.get(10)?,
@@ -1633,7 +1664,7 @@ impl Database {
         let row: Option<AppSettings> = conn
             .query_row(
                 "SELECT auto_lock_mins, default_monitor_interval_secs, terminal_font_size,
-                        default_ssh_timeout_secs, confirm_dangerous_commands, minimize_to_tray
+                        default_ssh_timeout_secs, confirm_dangerous_commands, minimize_to_tray, auto_connect_on_unlock
                  FROM app_settings WHERE id = 1",
                 [],
                 |r| {
@@ -1644,6 +1675,7 @@ impl Database {
                         default_ssh_timeout_secs: r.get::<_, u32>(3)?,
                         confirm_dangerous_commands: r.get::<_, i64>(4)? != 0,
                         minimize_to_tray: r.get::<_, i64>(5).unwrap_or(0) != 0,
+                        auto_connect_on_unlock: r.get::<_, bool>(6)?,
                     })
                 },
             )
@@ -1659,25 +1691,28 @@ impl Database {
             default_ssh_timeout_secs: settings.default_ssh_timeout_secs.clamp(5, 120),
             confirm_dangerous_commands: settings.confirm_dangerous_commands,
             minimize_to_tray: settings.minimize_to_tray,
+            auto_connect_on_unlock: settings.auto_connect_on_unlock,
         };
         let conn = self.conn.lock().map_err(|_| AppError::Db("DB lock poisoned".into()))?;
         conn.execute(
-            "INSERT INTO app_settings (id, auto_lock_mins, default_monitor_interval_secs, terminal_font_size, default_ssh_timeout_secs, confirm_dangerous_commands, minimize_to_tray)
-             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO app_settings (id, auto_lock_mins, default_monitor_interval_secs, terminal_font_size, default_ssh_timeout_secs, confirm_dangerous_commands, minimize_to_tray, auto_connect_on_unlock)
+             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(id) DO UPDATE SET
                 auto_lock_mins = excluded.auto_lock_mins,
                 default_monitor_interval_secs = excluded.default_monitor_interval_secs,
                 terminal_font_size = excluded.terminal_font_size,
                 default_ssh_timeout_secs = excluded.default_ssh_timeout_secs,
                 confirm_dangerous_commands = excluded.confirm_dangerous_commands,
-                minimize_to_tray = excluded.minimize_to_tray",
+                minimize_to_tray = excluded.minimize_to_tray,
+                auto_connect_on_unlock = excluded.auto_connect_on_unlock",
             params![
                 clamped.auto_lock_mins,
                 clamped.default_monitor_interval_secs,
                 clamped.terminal_font_size,
                 clamped.default_ssh_timeout_secs,
                 if clamped.confirm_dangerous_commands { 1i64 } else { 0i64 },
-                if clamped.minimize_to_tray { 1i64 } else { 0i64 }
+                if clamped.minimize_to_tray { 1i64 } else { 0i64 },
+                clamped.auto_connect_on_unlock
             ],
         )?;
         Ok(clamped)
@@ -1939,7 +1974,7 @@ impl Database {
             let mut stmt = conn.prepare(
                 "SELECT id, name, group_name, tags_json, host, port, username, auth_type,
                         secret_ct, secret_nonce, passphrase_ct, passphrase_nonce,
-                        ssh_key_id, jump_server_id, host_key_fp, os_info, notes, created_at, updated_at
+                        ssh_key_id, jump_server_id, host_key_fp, os_info, notes, created_at, updated_at, cloudflare_tunnel, cloudflared_path
                  FROM servers ORDER BY created_at ASC",
             )?;
             let rows = stmt.query_map([], |r| {
@@ -1963,13 +1998,15 @@ impl Database {
                     r.get::<_, String>(16)?,
                     r.get::<_, i64>(17)?,
                     r.get::<_, i64>(18)?,
+                    r.get::<_, bool>(19)?,
+                    r.get::<_, Option<String>>(20)?,
                 ))
             })?;
             for item in rows {
                 let (
                     id, name, group_name, tags_json, host, port, username, auth_type,
                     sec_ct, sec_nonce, pp_ct, pp_nonce,
-                    ssh_key_id, jump_server_id, host_key_fp, os_info, notes, created_at, updated_at,
+                    ssh_key_id, jump_server_id, host_key_fp, os_info, notes, created_at, updated_at, cloudflare_tunnel, cloudflared_path,
                 ) = item?;
                 let secret_plain = match (sec_ct, sec_nonce) {
                     (Some(c), Some(n)) => Some(decrypt_string(master_key, &c, &n)?),
@@ -1993,6 +2030,8 @@ impl Database {
                     passphrase_plain,
                     ssh_key_id,
                     jump_server_id,
+                    cloudflare_tunnel,
+                    cloudflared_path,
                     host_key_fp,
                     os_info,
                     notes,
@@ -2191,6 +2230,10 @@ impl Database {
 
         // 2. Servers
         for s in &payload.servers {
+            crate::ssh::cloudflare::validate_config(s.cloudflare_tunnel, &s.host, s.jump_server_id.as_deref())?;
+            if s.cloudflare_tunnel {
+                crate::ssh::cloudflare::validate_executable(s.cloudflared_path.as_deref())?;
+            }
             let (sec_ct, sec_nonce) = match s.secret_plain.as_deref() {
                 Some(sec) if !sec.is_empty() => {
                     let (c, n) = encrypt_string(master_key, sec)?;
@@ -2210,20 +2253,21 @@ impl Database {
                 "INSERT INTO servers (
                     id, name, group_name, tags_json, host, port, username, auth_type,
                     secret_ct, secret_nonce, passphrase_ct, passphrase_nonce,
-                    ssh_key_id, jump_server_id, host_key_fp, os_info, notes, created_at, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+                    ssh_key_id, jump_server_id, host_key_fp, os_info, notes, created_at, updated_at, cloudflare_tunnel, cloudflared_path
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
                  ON CONFLICT(id) DO UPDATE SET
                     name = excluded.name, group_name = excluded.group_name, tags_json = excluded.tags_json,
                     host = excluded.host, port = excluded.port, username = excluded.username, auth_type = excluded.auth_type,
                     secret_ct = excluded.secret_ct, secret_nonce = excluded.secret_nonce,
                     passphrase_ct = excluded.passphrase_ct, passphrase_nonce = excluded.passphrase_nonce,
                     ssh_key_id = excluded.ssh_key_id, jump_server_id = excluded.jump_server_id,
+                    cloudflare_tunnel = excluded.cloudflare_tunnel, cloudflared_path = excluded.cloudflared_path,
                     host_key_fp = excluded.host_key_fp, os_info = excluded.os_info, notes = excluded.notes,
                     updated_at = excluded.updated_at",
                 params![
                     s.id, s.name, s.group_name, tags_json, s.host, s.port, s.username, s.auth_type,
                     sec_ct, sec_nonce, pp_ct, pp_nonce,
-                    s.ssh_key_id, s.jump_server_id, s.host_key_fp, s.os_info, s.notes, s.created_at, s.updated_at
+                    s.ssh_key_id, s.jump_server_id, s.host_key_fp, s.os_info, s.notes, s.created_at, s.updated_at, s.cloudflare_tunnel, s.cloudflared_path
                 ],
             )?;
             summary.servers_imported += 1;
