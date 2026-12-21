@@ -850,7 +850,7 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
 
           <div
             ref={snippetOrder.listRef}
-            className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-1.5"
+            className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-1.5 select-none"
           >
             {snippetOrder.sorted.map((snip, index) => (
               <div
@@ -858,16 +858,11 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
                 data-snippet-row
                 onClick={() => void handleRunSnippet(snip.command)}
                 title={snip.command}
-                style={
-                  snippetOrder.dropSlot === index
-                    ? { boxShadow: "0 -2px 0 0 var(--primary)" }
-                    : snippetOrder.dropSlot === snippetOrder.sorted.length &&
-                        index === snippetOrder.sorted.length - 1
-                      ? { boxShadow: "0 2px 0 0 var(--primary)" }
-                      : undefined
-                }
-                className={`group px-3 py-2 rounded-md bg-surface-overlay hover:bg-secondary border border-[#252a38] flex items-center justify-between gap-2 cursor-pointer transition ${
-                  snippetOrder.draggingId === snip.id ? "opacity-50" : ""
+                style={snippetOrder.rowStyle(index, snip.id)}
+                className={`group px-3 py-2 rounded-md bg-surface-overlay hover:bg-secondary border flex items-center justify-between gap-2 cursor-pointer transition ${
+                  snippetOrder.draggingId === snip.id
+                    ? "border-primary/60 bg-secondary shadow-lg shadow-black/40"
+                    : "border-[#252a38]"
                 }`}
               >
                 <div className="flex items-center gap-1.5 min-w-0">
