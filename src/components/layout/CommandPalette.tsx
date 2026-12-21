@@ -97,7 +97,7 @@ export const CommandPalette: React.FC = () => {
       { id: "nav-keys", label: t("sec.keys"), subtitle: "Ed25519 / OpenSSH", group: gSec, icon: KeyRound, onSelect: () => setActiveSection("keys") },
       { id: "nav-audit", label: t("sec.audit"), subtitle: lang === "vi" ? "Lịch sử thao tác quản trị" : "Local action history", group: gSec, icon: ScrollText, onSelect: () => setActiveSection("audit") },
       { id: "nav-settings", label: t("sec.settings"), subtitle: lang === "vi" ? "Ngôn ngữ, tự khóa, đổi mật khẩu, .npvault" : "Language, auto-lock, password, .npvault", group: gSys, icon: Settings, onSelect: () => setActiveSection("settings") },
-      { id: "nav-about", label: t("sec.about"), subtitle: "Thiệu Trung Kiên · GitHub · Facebook", group: gSys, icon: Info, onSelect: () => setActiveSection("about") },
+      { id: "nav-about", label: t("sec.about"), subtitle: "DaWuy · GitHub · Facebook", group: gSys, icon: Info, onSelect: () => setActiveSection("about") },
       { id: "action-lock", label: t("nav.lockVault"), subtitle: lang === "vi" ? "Khóa két và đóng phiên SSH" : "Clear key and close SSH sessions", group: gSec, icon: Lock, onSelect: () => void lockVault() },
     ];
 

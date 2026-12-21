@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
 import {
   BookOpen,
   Bug,
@@ -6,9 +7,9 @@ import {
   Copy,
   Download,
   ExternalLink,
+  GitFork,
   Github,
   LifeBuoy,
-  Mail,
   MessageCircle,
   User,
 } from "lucide-react";
@@ -16,17 +17,26 @@ import { api } from "../../lib/api";
 import { useAppStore } from "../../stores/appStore";
 import { ProductMark } from "../product-brand/ProductMark";
 
-const APP_VERSION = "1.2.0";
-const REPO_URL = "https://github.com/ttkienn/hostdeck";
-const RELEASES_URL = "https://github.com/ttkienn/hostdeck/releases";
-const ISSUES_URL = "https://github.com/ttkienn/hostdeck/issues/new";
-const GITHUB_AUTHOR_URL = "https://github.com/ttkienn";
-const FACEBOOK_URL = "https://www.facebook.com/ttkiennn/";
-const AUTHOR_EMAIL = "ttk.trungkien333@gmail.com";
+// my-edition: this build's maintainer and repo; the original author is credited below.
+const AUTHOR_NAME = "DaWuy";
+const REPO_URL = "https://github.com/DaWuy/hostdeck";
+const RELEASES_URL = "https://github.com/DaWuy/hostdeck/releases";
+const ISSUES_URL = "https://github.com/DaWuy/hostdeck/issues/new";
+const GITHUB_AUTHOR_URL = "https://github.com/DaWuy";
+const FACEBOOK_URL = "https://www.facebook.com/dwizdaking";
+const UPSTREAM_AUTHOR = "Thiệu Trung Kiên";
+const UPSTREAM_REPO_URL = "https://github.com/ttkienn/hostdeck";
 
 export const AboutView: React.FC = () => {
   const { lang, pushToast } = useAppStore();
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [appVersion, setAppVersion] = useState("");
+
+  useEffect(() => {
+    getVersion()
+      .then(setAppVersion)
+      .catch(() => {});
+  }, []);
 
   const openUrl = async (url: string) => {
     try {
@@ -51,7 +61,7 @@ export const AboutView: React.FC = () => {
     {
       key: "github",
       label: "GitHub",
-      value: "github.com/ttkienn",
+      value: "github.com/DaWuy",
       copyVal: GITHUB_AUTHOR_URL,
       url: GITHUB_AUTHOR_URL,
       icon: Github,
@@ -59,18 +69,10 @@ export const AboutView: React.FC = () => {
     {
       key: "facebook",
       label: "Facebook",
-      value: "facebook.com/ttkiennn",
+      value: "facebook.com/dwizdaking",
       copyVal: FACEBOOK_URL,
       url: FACEBOOK_URL,
       icon: MessageCircle,
-    },
-    {
-      key: "email",
-      label: "Email",
-      value: AUTHOR_EMAIL,
-      copyVal: AUTHOR_EMAIL,
-      url: `mailto:${AUTHOR_EMAIL}`,
-      icon: Mail,
     },
   ];
 
@@ -78,14 +80,14 @@ export const AboutView: React.FC = () => {
     {
       key: "issues",
       title: lang === "vi" ? "Báo lỗi & Góp ý tính năng" : "Report a Bug / Request Feature",
-      sub: "github.com/ttkienn/hostdeck/issues",
+      sub: "github.com/DaWuy/hostdeck/issues",
       url: ISSUES_URL,
       icon: Bug,
     },
     {
       key: "releases",
       title: lang === "vi" ? "Kiểm tra bản cập nhật mới" : "Check for New Releases",
-      sub: "github.com/ttkienn/hostdeck/releases",
+      sub: "github.com/DaWuy/hostdeck/releases",
       url: RELEASES_URL,
       icon: Download,
     },
@@ -93,12 +95,12 @@ export const AboutView: React.FC = () => {
       key: "docs",
       title: lang === "vi" ? "Tài liệu & Hướng dẫn cấu hình MCP" : "Documentation & MCP Setup Guide",
       sub: "github.com/ttkienn/hostdeck",
-      url: REPO_URL,
+      url: UPSTREAM_REPO_URL,
       icon: BookOpen,
     },
   ];
 
-  const versionSummary = `Hostdeck v${APP_VERSION}`;
+  const versionSummary = `Hostdeck v${appVersion}`;
 
   return (
     <div className="h-full overflow-y-auto p-4 lg:p-5">
@@ -113,7 +115,7 @@ export const AboutView: React.FC = () => {
               <div className="flex items-center gap-2">
                 <h1 className="text-base font-semibold text-foreground">Hostdeck</h1>
                 <span className="rounded-md bg-secondary px-2 py-0.5 font-mono-code text-[11px] font-medium text-foreground">
-                  v{APP_VERSION}
+                  v{appVersion}
                 </span>
               </div>
               <p className="mt-0.5 text-xs text-muted">
@@ -158,7 +160,7 @@ export const AboutView: React.FC = () => {
                 <User className="size-3.5 text-primary" />
                 <span>{lang === "vi" ? "Tác giả" : "Author"}</span>
               </div>
-              <span className="text-xs font-medium text-foreground">Thiệu Trung Kiên</span>
+              <span className="text-xs font-medium text-foreground">{AUTHOR_NAME}</span>
             </div>
 
             <div className="space-y-2">
@@ -204,6 +206,27 @@ export const AboutView: React.FC = () => {
                 );
               })}
             </div>
+
+            {/* Credit to the original project */}
+            <button
+              type="button"
+              onClick={() => void openUrl(UPSTREAM_REPO_URL)}
+              className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg border border-dashed border-border px-3 py-2.5 text-left transition-colors hover:bg-item-hover"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <GitFork className="size-4 shrink-0 text-muted" />
+                <div className="min-w-0">
+                  <div className="text-xs text-foreground">
+                    {lang === "vi" ? "Dựa trên Hostdeck gốc của " : "Based on the original Hostdeck by "}
+                    <span className="font-medium">{UPSTREAM_AUTHOR}</span>
+                  </div>
+                  <div className="truncate font-mono-code text-[11px] text-muted">
+                    github.com/ttkienn/hostdeck
+                  </div>
+                </div>
+              </div>
+              <ExternalLink className="size-3.5 shrink-0 text-muted" />
+            </button>
           </div>
 
           {/* Support Card */}
@@ -249,7 +272,7 @@ export const AboutView: React.FC = () => {
               ? "Dữ liệu lưu cục bộ tại %APPDATA%\\com.dawuy.hostdeck\\nodepilot.db · Không gửi telemetry."
               : "Data stored locally at %APPDATA%\\com.dawuy.hostdeck\\nodepilot.db · No telemetry."}
           </span>
-          <span className="font-mono-code text-[11px] text-foreground">v{APP_VERSION}</span>
+          <span className="font-mono-code text-[11px] text-foreground">v{appVersion}</span>
         </div>
       </div>
     </div>
