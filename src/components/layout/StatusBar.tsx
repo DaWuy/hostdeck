@@ -63,7 +63,7 @@ export const StatusBar: React.FC = () => {
             {lang === "vi" ? "p" : "m"}
           </span>
         )}
-        <span>v1.2</span>
+        <span>v1.2.1</span>
       </div>
     </footer>
   );

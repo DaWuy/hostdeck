@@ -16,7 +16,7 @@ import { api } from "../../lib/api";
 import { useAppStore } from "../../stores/appStore";
 import { ProductMark } from "../product-brand/ProductMark";
 
-const APP_VERSION = "1.2.0";
+const APP_VERSION = "1.2.1";
 const REPO_URL = "https://github.com/ttkienn/hostdeck";
 const RELEASES_URL = "https://github.com/ttkienn/hostdeck/releases";
 const ISSUES_URL = "https://github.com/ttkienn/hostdeck/issues/new";

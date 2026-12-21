@@ -17,17 +17,17 @@
 
 - **Hệ điều hành**: Windows 10 / 11 (64-bit), macOS (`.dmg`) và Linux (`.deb` / `.AppImage`).
 - **Cài đặt**: Tải bản chạy trực tiếp 1 file `hostdeck-portable-x64.exe` hoặc bộ cài cho hệ điều hành của bạn tại mục [Releases](https://github.com/ttkienn/hostdeck/releases).
-- **VPS hỗ trợ**: Mọi máy chủ Linux (Ubuntu, Debian, CentOS, Rocky, AlmaLinux, Alpine...) kết nối qua SSH (Password, Private Key, Ed25519 hoặc ProxyJump/Bastion).
+- **VPS hỗ trợ**: Mọi máy chủ Linux (Ubuntu, Debian, CentOS, Rocky, AlmaLinux, Alpine...) kết nối qua SSH (Password, Private Key OpenSSH / PuTTY `.ppk`, Ed25519, ProxyJump/Bastion hoặc Cloudflare Access SSH).
 - **Giao diện**: Tiếng Việt / English, chế độ Tối / Sáng, nút che IP khi chụp màn hình và chế độ **Safe Mode (Chỉ đọc)** khóa thao tác nguy hiểm.
 
 ## Bảng tính năng
 
 | Tính năng | Trạng thái | Chi tiết |
 | --- | :---: | --- |
-| **Quản lý VPS & Nhập SSH** | ✅ | Password, Private Key, Ed25519, ProxyJump/Bastion, nhập `~/.ssh/config`, kiểm tra host key TOFU |
-| **Giám sát & Biểu đồ lịch sử** | ✅ | Đọc trực tiếp qua SSH không cần agent (CPU, RAM, ổ đĩa, mạng RX/TX), lịch sử 15m / 1h / 6h / 24h |
+| **Quản lý VPS & Nhập SSH** | ✅ | Password, OpenSSH & PuTTY `.ppk`, ProxyJump/Bastion, Cloudflare Access SSH (`cloudflared`), nhập `~/.ssh/config`, tự kết nối khi mở két, TOFU |
+| **Giám sát & Biểu đồ lịch sử** | ✅ | Hiển thị trực tiếp CPU/RAM/ổ đĩa ngay trên danh sách VPS, mạng RX/TX và lịch sử 15m / 1h / 6h / 24h |
 | **Quản lý tiến trình** | ✅ | Lọc tiến trình đang chạy và dừng bằng `SIGTERM` / `SIGKILL` |
-| **Terminal SSH đa tab** | ✅ | Tự chuyển/mở shell khi bấm chọn VPS, chia đôi màn hình, lệnh mẫu `{{var}}`, ghi log phiên về máy |
+| **Terminal SSH đa tab** | ✅ | Tự chuyển/mở shell khi bấm chọn VPS, menu chuột phải tab, chia đôi màn hình, lệnh mẫu `{{var}}`, ghi log phiên |
 | **Chạy lệnh nhiều VPS** | ✅ | Gửi lệnh đồng loạt tới nhiều máy chủ cùng lúc (Broadcast / Batch) |
 | **SFTP 2 khung & Sửa tệp** | ✅ | Ô nhập đường dẫn Máy/VPS trực tiếp, kéo thả tải lên, `chmod`, giải nén/nén, Time Machine khôi phục |
 | **Sửa `.env`, Grep, Sync & Diff** | ✅ | Bảng sửa `.env` che giá trị, tìm chữ (`grep`), đồng bộ thư mục Máy → VPS, so sánh tệp 2 VPS |
@@ -227,7 +227,7 @@ npm install
 # 2. Chạy chế độ dev
 npm run tauri:dev
 
-# 3. Chạy kiểm thử Rust (27 tests: Vault, SSH, DB, Backup, PM2, MCP Server, Command Guard, E2E)
+# 3. Chạy kiểm thử Rust (50 tests: Vault, SSH, PPK, Cloudflare Access, DB, Backup, PM2, MCP Server, Command Guard, E2E)
 cd src-tauri
 cargo test
 

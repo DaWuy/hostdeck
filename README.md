@@ -17,17 +17,17 @@ Desktop Linux VPS manager. Runs locally with no cloud sync and no required serve
 
 - **OS**: Windows 10 / 11 (64-bit), macOS (`.dmg`), and Linux (`.deb` / `.AppImage`).
 - **Install**: Download `hostdeck-portable-x64.exe` (single portable file on Windows) or platform installers from [Releases](https://github.com/ttkienn/hostdeck/releases).
-- **Supported VPS**: Any Linux server (Ubuntu, Debian, CentOS, Rocky, AlmaLinux, Alpine, etc.) accessible over SSH (Password, Private Key, Ed25519, or ProxyJump/Bastion).
+- **Supported VPS**: Any Linux server (Ubuntu, Debian, CentOS, Rocky, AlmaLinux, Alpine, etc.) accessible over SSH (Password, OpenSSH / PuTTY `.ppk` key, Ed25519, ProxyJump/Bastion, or Cloudflare Access SSH).
 - **UI**: English / Vietnamese, Dark / Light theme, one-click Hide IP toggle for screenshots, and Production Safe Mode (Read-only lock).
 
 ## Features
 
 | Feature | Status | Details |
 | --- | :---: | --- |
-| **SSH Vault & Import** | ✅ | Password, Private Key, Ed25519, ProxyJump/Bastion, `~/.ssh/config` import, TOFU host key check |
-| **Monitoring & History Charts** | ✅ | Agentless CPU, RAM, Disk, Network RX/TX with 15m / 1h / 6h / 24h history |
+| **SSH Vault & Import** | ✅ | Password, OpenSSH & PuTTY `.ppk`, ProxyJump/Bastion, Cloudflare Access SSH (`cloudflared`), `~/.ssh/config` import, Auto-Connect on unlock, TOFU |
+| **Monitoring & History Charts** | ✅ | Live fleet CPU/RAM/Disk polling, agentless Network RX/TX and 15m / 1h / 6h / 24h history |
 | **Process Manager** | ✅ | Search/filter live processes and send `SIGTERM` / `SIGKILL` |
-| **Multi-Tab SSH Terminal** | ✅ | Auto-switch on server click, horizontal/vertical split, `{{var}}` snippets, session log recording |
+| **Multi-Tab SSH Terminal** | ✅ | Auto-switch on server click, tab context menu, horizontal/vertical split, `{{var}}` snippets, session log recording |
 | **Multi-VPS Broadcast & Batch** | ✅ | Run commands across multiple servers simultaneously |
 | **Dual-Pane SFTP & Editor** | ✅ | Editable Local & VPS path bars, drag-and-drop upload, `chmod`, extract/compress, Time Machine rollback |
 | **`.env` Editor, Grep, Sync & Diff** | ✅ | Masked `.env` table, remote `grep`, Local → VPS folder sync, cross-VPS file diff |
@@ -227,7 +227,7 @@ npm install
 # 2. Run in development mode
 npm run tauri:dev
 
-# 3. Run Rust test suite (27 tests: Vault, SSH, DB, Backup, PM2, MCP Server, Command Guard, E2E)
+# 3. Run Rust test suite (50 tests: Vault, SSH, PPK, Cloudflare Access, DB, Backup, PM2, MCP Server, Command Guard, E2E)
 cd src-tauri
 cargo test
 
