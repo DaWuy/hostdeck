@@ -2087,6 +2087,21 @@ pub async fn pm2_control_process(
     Ok(msg)
 }
 
+// my-edition: delete a PM2 app (UI only, not exposed to MCP).
+#[tauri::command]
+pub async fn pm2_delete_process(
+    state: State<'_, AppState>,
+    server_id: String,
+    pm_id: u32,
+    name: String,
+) -> AppResult<String> {
+    let _ = state.vault.get_key()?;
+    let msg = pm2::delete_process(&state.ssh_pool, &server_id, pm_id, &name).await?;
+    state
+        .db
+        .log_audit(Some(&server_id), "pm2.delete", &name, "ok", &msg);
+    Ok(msg)
+}
 
 #[tauri::command]
 pub async fn pm2_get_logs(

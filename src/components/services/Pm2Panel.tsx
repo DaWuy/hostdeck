@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  Eraser,
   Loader2,
   Play,
   RefreshCw,
@@ -62,6 +63,33 @@ export const Pm2Panel: React.FC<Props> = ({ serverId, serverName }) => {
     setBusyKey(key);
     try {
       const msg = await api.pm2ControlProcess(serverId, proc.name, action);
+      pushToast("success", msg);
+      await loadPm2();
+    } catch (err) {
+      pushToast("error", extractErrorMessage(err));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  // my-edition: remove the app from PM2 (pm2 delete <id> + pm2 save). Code on disk stays.
+  const handleDelete = async (proc: Pm2Process) => {
+    const ok = await askConfirm({
+      title:
+        lang === "vi"
+          ? `Xóa app PM2 "${proc.name}" khỏi danh sách?`
+          : `Delete PM2 app "${proc.name}"?`,
+      message:
+        lang === "vi"
+          ? "App sẽ bị dừng và gỡ khỏi PM2 (kèm pm2 save để không tự chạy lại khi khởi động VPS). Mã nguồn trong thư mục không bị xóa."
+          : "The app is stopped and removed from PM2 (then pm2 save so it stays gone after reboot). Files on disk are kept.",
+      confirmLabel: lang === "vi" ? "Xóa" : "Delete",
+      danger: true,
+    });
+    if (!ok) return;
+    setBusyKey(`${proc.pmId}-delete`);
+    try {
+      const msg = await api.pm2DeleteProcess(serverId, proc.pmId, proc.name);
       pushToast("success", msg);
       await loadPm2();
     } catch (err) {
@@ -241,12 +269,25 @@ export const Pm2Panel: React.FC<Props> = ({ serverId, serverName }) => {
                         </button>
                         <button
                           type="button"
-                          title="Flush logs"
+                          title={lang === "vi" ? "Xóa log (pm2 flush)" : "Flush logs"}
                           disabled={busyKey !== null}
                           onClick={() => void handleAction(p, "flush")}
                           className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted hover:bg-item-hover hover:text-foreground"
                         >
-                          <Trash2 className="size-3" />
+                          <Eraser className="size-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title={lang === "vi" ? "Xóa app khỏi PM2" : "Delete app from PM2"}
+                          disabled={busyKey !== null}
+                          onClick={() => void handleDelete(p)}
+                          className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted hover:bg-danger-bg hover:text-danger"
+                        >
+                          {busyKey === `${p.pmId}-delete` ? (
+                            <Loader2 className="size-3 animate-spin" />
+                          ) : (
+                            <Trash2 className="size-3" />
+                          )}
                         </button>
                       </div>
                     </td>

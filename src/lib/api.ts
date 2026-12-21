@@ -501,6 +501,8 @@ export const api = {
     target: string,
     action: "reload" | "restart" | "stop" | "start" | "flush"
   ) => invoke<string>("pm2_control_process", { serverId, target, action }),
+  pm2DeleteProcess: (serverId: string, pmId: number, name: string) =>
+    invoke<string>("pm2_delete_process", { serverId, pmId, name }),
   pm2GetLogs: (serverId: string, target: string, lines = 100) =>
     invoke<string>("pm2_get_logs", { serverId, target, lines }),
 

@@ -197,6 +197,30 @@ pub async fn control_process(
     Ok(format!("pm2 {safe_action} {safe_target}: OK"))
 }
 
+// my-edition: remove an app from PM2 by its numeric id (exact, even when names repeat),
+// then `pm2 save` so it does not come back after a reboot. Kept out of `control_process`
+// on purpose so the MCP `pm2_action` tool cannot delete apps.
+pub fn delete_command(pm_id: u32) -> String {
+    format!("{PATH_BOOTSTRAP}; pm2 delete {pm_id} 2>&1 && pm2 save --force 2>&1")
+}
+
+pub async fn delete_process(
+    pool: &SshPool,
+    server_id: &str,
+    pm_id: u32,
+    name: &str,
+) -> AppResult<String> {
+    let label = validate_pm2_target(name).unwrap_or("?");
+    let out = pool.exec_command(server_id, &delete_command(pm_id), 30).await?;
+    if out.exit_code != 0 {
+        return Err(AppError::Ssh(format!(
+            "pm2 delete {pm_id} ({label}) failed (exit {}): {}{}",
+            out.exit_code, out.stdout, out.stderr
+        )));
+    }
+    Ok(format!("pm2 delete {label} (id {pm_id}): OK"))
+}
+
 pub async fn get_logs(
     pool: &SshPool,
     server_id: &str,
@@ -252,5 +276,11 @@ mod tests {
         assert!(validate_pm2_target("app-web").is_ok());
         assert!(validate_pm2_target("api; rm -rf /").is_err());
         assert!(validate_pm2_target("").is_err());
+    }
+
+    #[test]
+    fn delete_command_targets_numeric_id_and_saves() {
+        let cmd = delete_command(7);
+        assert!(cmd.contains("pm2 delete 7 2>&1 && pm2 save --force"));
     }
 }

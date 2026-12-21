@@ -256,6 +256,7 @@ pub fn run() {
             commands::mcp_local_test,
             commands::pm2_get_overview,
             commands::pm2_control_process,
+            commands::pm2_delete_process,
             commands::pm2_get_logs,
             commands::tunnel_list,
             commands::tunnel_start,
