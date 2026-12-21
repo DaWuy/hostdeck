@@ -1,4 +1,4 @@
-name: Build & Release (Windows / macOS / Linux)
+name: Build & Release (Windows)
 
 on:
   push:
@@ -65,6 +65,7 @@ jobs:
           generate_release_notes: true
 
   build-macos:
+    if: false # my-edition: Windows only
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -111,6 +112,7 @@ jobs:
           files: release-artifacts/*
 
   build-linux:
+    if: false # my-edition: Windows only
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
