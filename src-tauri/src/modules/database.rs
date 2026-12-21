@@ -306,7 +306,9 @@ fn build_postgres_cmd(spec: &DbConnSpec, sql: &str, with_headers: bool) -> AppRe
         shell_quote(db),
         "-A".into(),
         "-F".into(),
-        "'\\t'".into(),
+        // A real TAB inside single quotes: psql does not expand a literal "\t" passed to -F,
+        // and every parser below splits rows on '\t'.
+        "'\t'".into(),
         "-P".into(),
         "footer=off".into(),
         "-P".into(),
@@ -1278,6 +1280,22 @@ pub async fn run_query(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn postgres_cmd_uses_real_tab_field_separator() {
+        let spec = DbConnSpec {
+            engine: "postgres".into(),
+            host: "127.0.0.1".into(),
+            port: 5432,
+            username: "app".into(),
+            password: String::new(),
+            database: "appdb".into(),
+            docker_container: String::new(),
+        };
+        let cmd = build_postgres_cmd(&spec, "SELECT 1", false).unwrap();
+        assert!(cmd.contains("-F '\t'"), "psql -F must get a real TAB: {cmd}");
+        assert!(!cmd.contains("\\t"), "literal backslash-t would break row parsing: {cmd}");
+    }
 
     #[test]
     fn readonly_sql_validator_blocks_mutations_and_allows_selects() {
