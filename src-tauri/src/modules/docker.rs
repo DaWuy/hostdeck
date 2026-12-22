@@ -213,11 +213,18 @@ pub async fn deploy_compose_stack(
         ""
     };
 
+    // The form cannot show an existing .env, so an empty field means "keep it", not "erase it".
+    let env_step = if input.env_content.trim().is_empty() {
+        String::new()
+    } else {
+        format!("printf '%s' {} > .env && ", shell_quote(&input.env_content))
+    };
     let cmd = format!(
-        "mkdir -p {d} && printf '%s' {yaml} > {d}/docker-compose.yml && printf '%s' {env} > {d}/.env && cd {d} && {pull_step}docker compose -p {p} up -d 2>&1",
+        "mkdir -p {d} && cd {d} && umask 077 && \
+         for f in docker-compose.yml .env; do [ ! -f $f ] || cp -p $f $f.hostdeck.bak || exit 1; done && \
+         printf '%s' {yaml} > docker-compose.yml && {env_step}{pull_step}docker compose -p {p} up -d 2>&1",
         d = shell_quote(&dir),
         yaml = shell_quote(&input.compose_yaml),
-        env = shell_quote(&input.env_content),
         p = shell_quote(stack_name),
     );
     pool.exec_command(server_id, &cmd, 120).await
@@ -237,10 +244,10 @@ pub async fn compose_stack_action(
         .map(|(d, _)| if d.is_empty() { "/" } else { d })
         .unwrap_or("/");
     let sub = match action {
-        "up" => "up -d",
-        "down" => "down",
-        "restart" => "restart",
-        "pull_up" => "pull && docker compose up -d",
+        "up" => "up -d".to_string(),
+        "down" => "down".to_string(),
+        "restart" => "restart".to_string(),
+        "pull_up" => format!("pull && docker compose -p {} up -d", shell_quote(safe_name)),
         other => {
             return Err(AppError::InvalidInput(format!(
                 "Unsupported compose action: {other}"

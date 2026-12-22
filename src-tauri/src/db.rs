@@ -29,6 +29,67 @@ use crate::modules::vault_ops::{
 };
 use crate::vault::{decrypt_string, encrypt_string, sha256_hex};
 
+const CONFIG_BACKUP_SELECT: &str =
+    "SELECT id, server_id, remote_path, content, note, created_at, content_nonce FROM config_backups";
+
+/// Maps a `CONFIG_BACKUP_SELECT` row; `content` is still ciphertext when a nonce comes with it.
+fn read_config_backup_row(
+    r: &rusqlite::Row<'_>,
+) -> rusqlite::Result<(ConfigBackupRecord, Option<String>)> {
+    let record = ConfigBackupRecord {
+        id: r.get(0)?,
+        server_id: r.get(1)?,
+        remote_path: r.get(2)?,
+        content: r.get(3)?,
+        sha256: String::new(),
+        note: r.get(4)?,
+        created_at: r.get(5)?,
+    };
+    Ok((record, r.get(6)?))
+}
+
+fn open_config_backup(
+    master_key: &[u8; 32],
+    mut record: ConfigBackupRecord,
+    nonce: Option<String>,
+) -> AppResult<ConfigBackupRecord> {
+    if let Some(nonce) = nonce {
+        record.content = decrypt_string(master_key, &record.content, &nonce)?;
+    }
+    record.sha256 = sha256_hex(&record.content);
+    Ok(record)
+}
+
+/// Moves one encrypted column to a new key. Rows the old key cannot open are left untouched:
+/// versions up to 1.2.1 skipped some tables on password change, and those rows must not block
+/// every later change.
+fn reencrypt_column(
+    tx: &rusqlite::Transaction<'_>,
+    old_key: &[u8; 32],
+    new_key: &[u8; 32],
+    table: &str,
+    ct_col: &str,
+    nonce_col: &str,
+) -> AppResult<()> {
+    let rows: Vec<(i64, String, String)> = tx
+        .prepare(&format!(
+            "SELECT rowid, {ct_col}, {nonce_col} FROM {table}
+             WHERE {nonce_col} IS NOT NULL AND {nonce_col} <> ''"
+        ))?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    for (rowid, ct, nonce) in rows {
+        if let Ok(plain) = decrypt_string(old_key, &ct, &nonce) {
+            let (new_ct, new_nonce) = encrypt_string(new_key, &plain)?;
+            tx.execute(
+                &format!("UPDATE {table} SET {ct_col} = ?1, {nonce_col} = ?2 WHERE rowid = ?3"),
+                params![new_ct, new_nonce, rowid],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 pub struct Database {
     conn: Mutex<Connection>,
     path: PathBuf,
@@ -325,6 +386,15 @@ impl Database {
             "ALTER TABLE backup_runs ADD COLUMN local_path TEXT NOT NULL DEFAULT ''",
             [],
         );
+
+        // NULL nonce marks a snapshot written before backups were encrypted.
+        let backup_columns: Vec<String> = conn
+            .prepare("PRAGMA table_info(config_backups)")?
+            .query_map([], |row| row.get(1))?
+            .collect::<Result<_, _>>()?;
+        if !backup_columns.iter().any(|name| name == "content_nonce") {
+            conn.execute("ALTER TABLE config_backups ADD COLUMN content_nonce TEXT", [])?;
+        }
 
         // Existing vaults default to direct SSH. Only add missing columns.
         let columns: Vec<String> = conn.prepare("PRAGMA table_info(servers)")?
@@ -859,107 +929,101 @@ impl Database {
 
     // --- Config Time-Machine Backups ---
 
+    /// Stores an encrypted snapshot; returns None when it equals the latest one for this file.
     pub fn save_config_backup(
         &self,
+        master_key: &[u8; 32],
         server_id: &str,
         remote_path: &str,
         content: &str,
         note: &str,
     ) -> AppResult<Option<String>> {
-        let hash = sha256_hex(content);
         let conn = self.conn.lock().map_err(|_| AppError::Db("DB lock poisoned".into()))?;
-        let latest_hash: Option<String> = conn
+        let latest = conn
             .query_row(
-                "SELECT sha256 FROM config_backups WHERE server_id = ?1 AND remote_path = ?2 ORDER BY created_at DESC LIMIT 1",
+                &format!(
+                    "{CONFIG_BACKUP_SELECT} WHERE server_id = ?1 AND remote_path = ?2
+                     ORDER BY created_at DESC, rowid DESC LIMIT 1"
+                ),
                 params![server_id, remote_path],
-                |r| r.get(0),
+                read_config_backup_row,
             )
             .optional()?;
-        if latest_hash.as_deref() == Some(hash.as_str()) {
-            return Ok(None);
+        if let Some((record, nonce)) = latest {
+            if open_config_backup(master_key, record, nonce).is_ok_and(|r| r.content == content) {
+                return Ok(None);
+            }
         }
 
         let id = Uuid::new_v4().to_string();
-        let now = Utc::now().timestamp();
+        let (ct, nonce) = encrypt_string(master_key, content)?;
+        // The sha256 column stays empty: a plain hash would leak which secret a file held.
         conn.execute(
-            "INSERT INTO config_backups (id, server_id, remote_path, content, sha256, note, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![id, server_id, remote_path, content, hash, note, now],
+            "INSERT INTO config_backups (id, server_id, remote_path, content, content_nonce, sha256, note, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7)",
+            params![id, server_id, remote_path, ct, nonce, note, Utc::now().timestamp()],
         )?;
         Ok(Some(id))
     }
 
     pub fn list_config_backups(
         &self,
+        master_key: &[u8; 32],
         server_id: &str,
         remote_path: Option<&str>,
     ) -> AppResult<Vec<ConfigBackupRecord>> {
         let conn = self.conn.lock().map_err(|_| AppError::Db("DB lock poisoned".into()))?;
-        let mut out = Vec::new();
-        if let Some(path) = remote_path {
-            let mut stmt = conn.prepare(
-                "SELECT id, server_id, remote_path, content, sha256, note, created_at
-                 FROM config_backups WHERE server_id = ?1 AND remote_path = ?2
-                 ORDER BY created_at DESC LIMIT 30",
-            )?;
-            let rows = stmt.query_map(params![server_id, path], |r| {
-                Ok(ConfigBackupRecord {
-                    id: r.get(0)?,
-                    server_id: r.get(1)?,
-                    remote_path: r.get(2)?,
-                    content: r.get(3)?,
-                    sha256: r.get(4)?,
-                    note: r.get(5)?,
-                    created_at: r.get(6)?,
-                })
-            })?;
-            for item in rows {
-                out.push(item?);
-            }
-        } else {
-            let mut stmt = conn.prepare(
-                "SELECT id, server_id, remote_path, content, sha256, note, created_at
-                 FROM config_backups WHERE server_id = ?1
-                 ORDER BY created_at DESC LIMIT 50",
-            )?;
-            let rows = stmt.query_map(params![server_id], |r| {
-                Ok(ConfigBackupRecord {
-                    id: r.get(0)?,
-                    server_id: r.get(1)?,
-                    remote_path: r.get(2)?,
-                    content: r.get(3)?,
-                    sha256: r.get(4)?,
-                    note: r.get(5)?,
-                    created_at: r.get(6)?,
-                })
-            })?;
-            for item in rows {
-                out.push(item?);
-            }
-        }
-        Ok(out)
+        let limit = if remote_path.is_some() { 30 } else { 50 };
+        let mut stmt = conn.prepare(&format!(
+            "{CONFIG_BACKUP_SELECT} WHERE server_id = ?1 AND (?2 IS NULL OR remote_path = ?2)
+             ORDER BY created_at DESC, rowid DESC LIMIT ?3"
+        ))?;
+        let rows = stmt.query_map(params![server_id, remote_path, limit], read_config_backup_row)?;
+        rows.map(|row| {
+            let (record, nonce) = row?;
+            open_config_backup(master_key, record, nonce)
+        })
+        .collect()
     }
 
-    pub fn get_config_backup(&self, backup_id: &str) -> AppResult<ConfigBackupRecord> {
+    pub fn get_config_backup(
+        &self,
+        master_key: &[u8; 32],
+        backup_id: &str,
+    ) -> AppResult<ConfigBackupRecord> {
         let conn = self.conn.lock().map_err(|_| AppError::Db("DB lock poisoned".into()))?;
-        conn.query_row(
-            "SELECT id, server_id, remote_path, content, sha256, note, created_at
-             FROM config_backups WHERE id = ?1",
-            params![backup_id],
-            |r| {
-                Ok(ConfigBackupRecord {
-                    id: r.get(0)?,
-                    server_id: r.get(1)?,
-                    remote_path: r.get(2)?,
-                    content: r.get(3)?,
-                    sha256: r.get(4)?,
-                    note: r.get(5)?,
-                    created_at: r.get(6)?,
-                })
-            },
-        )
-        .optional()?
-        .ok_or_else(|| AppError::NotFound(format!("Backup {backup_id}")))
+        let (record, nonce) = conn
+            .query_row(
+                &format!("{CONFIG_BACKUP_SELECT} WHERE id = ?1"),
+                params![backup_id],
+                read_config_backup_row,
+            )
+            .optional()?
+            .ok_or_else(|| AppError::NotFound(format!("Backup {backup_id}")))?;
+        open_config_backup(master_key, record, nonce)
+    }
+
+    /// Encrypts snapshots left in plain text by older versions, then wipes the freed pages.
+    pub fn encrypt_legacy_config_backups(&self, master_key: &[u8; 32]) -> AppResult<usize> {
+        let mut conn = self.conn.lock().map_err(|_| AppError::Db("DB lock poisoned".into()))?;
+        let legacy: Vec<(String, String)> = conn
+            .prepare("SELECT id, content FROM config_backups WHERE content_nonce IS NULL")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        if legacy.is_empty() {
+            return Ok(0);
+        }
+        let tx = conn.transaction()?;
+        for (id, content) in &legacy {
+            let (ct, nonce) = encrypt_string(master_key, content)?;
+            tx.execute(
+                "UPDATE config_backups SET content = ?1, content_nonce = ?2, sha256 = '' WHERE id = ?3",
+                params![ct, nonce, id],
+            )?;
+        }
+        tx.commit()?;
+        conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
+        Ok(legacy.len())
     }
 
     // --- Snippets ---
@@ -1914,6 +1978,11 @@ impl Database {
             )?;
         }
 
+        // 4d. Re-encrypt runbook notes, saved DB passwords and Time Machine snapshots
+        reencrypt_column(&tx, old_key, new_key, "server_notes", "content_ct", "content_nonce")?;
+        reencrypt_column(&tx, old_key, new_key, "db_connections", "password_ct", "password_nonce")?;
+        reencrypt_column(&tx, old_key, new_key, "config_backups", "content", "content_nonce")?;
+
         // 5. Update vault_meta verifier & salt
         tx.execute(
             "UPDATE vault_meta SET kdf_salt = ?1, verifier_ct = ?2, verifier_nonce = ?3 WHERE id = 1",
@@ -2231,9 +2300,6 @@ impl Database {
         // 2. Servers
         for s in &payload.servers {
             crate::ssh::cloudflare::validate_config(s.cloudflare_tunnel, &s.host, s.jump_server_id.as_deref())?;
-            if s.cloudflare_tunnel {
-                crate::ssh::cloudflare::validate_executable(s.cloudflared_path.as_deref())?;
-            }
             let (sec_ct, sec_nonce) = match s.secret_plain.as_deref() {
                 Some(sec) if !sec.is_empty() => {
                     let (c, n) = encrypt_string(master_key, sec)?;
@@ -2261,13 +2327,15 @@ impl Database {
                     secret_ct = excluded.secret_ct, secret_nonce = excluded.secret_nonce,
                     passphrase_ct = excluded.passphrase_ct, passphrase_nonce = excluded.passphrase_nonce,
                     ssh_key_id = excluded.ssh_key_id, jump_server_id = excluded.jump_server_id,
-                    cloudflare_tunnel = excluded.cloudflare_tunnel, cloudflared_path = excluded.cloudflared_path,
+                    cloudflare_tunnel = excluded.cloudflare_tunnel,
                     host_key_fp = excluded.host_key_fp, os_info = excluded.os_info, notes = excluded.notes,
                     updated_at = excluded.updated_at",
                 params![
                     s.id, s.name, s.group_name, tags_json, s.host, s.port, s.username, s.auth_type,
                     sec_ct, sec_nonce, pp_ct, pp_nonce,
-                    s.ssh_key_id, s.jump_server_id, s.host_key_fp, s.os_info, s.notes, s.created_at, s.updated_at, s.cloudflare_tunnel, s.cloudflared_path
+                    s.ssh_key_id, s.jump_server_id, s.host_key_fp, s.os_info, s.notes, s.created_at, s.updated_at, s.cloudflare_tunnel,
+                    // Never taken from the file: it names a program that connecting would run.
+                    None::<String>
                 ],
             )?;
             summary.servers_imported += 1;

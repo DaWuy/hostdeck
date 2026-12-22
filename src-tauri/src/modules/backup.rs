@@ -74,6 +74,9 @@ pub struct LocalBackupFile {
     pub modified_at: i64,
 }
 
+/// Makes `a | b` fail when `a` fails. Probed in a subshell because dash exits on a bad `set -o`.
+const PIPEFAIL: &str = "(set -o pipefail) 2>/dev/null && set -o pipefail";
+
 fn validate_simple_ident(val: &str, label: &str) -> AppResult<String> {
     let t = val.trim();
     if t.is_empty() || t.len() > 100 {
@@ -161,7 +164,9 @@ pub async fn run_backup_job(
 ) -> AppResult<BackupRunRecord> {
     let start = std::time::Instant::now();
     let ts_slug = Utc::now().format("%Y%m%d_%H%M%S");
-    let safe_slug = sanitize_slug(&job.name, 36);
+    // The job id keeps pruning from touching another job whose name starts the same way.
+    let job_id: String = job.id.chars().filter(char::is_ascii_alphanumeric).take(8).collect();
+    let safe_slug = format!("{}_{job_id}", sanitize_slug(&job.name, 36));
     let dest_dir = validate_safe_path(if job.dest_dir.trim().is_empty() {
         "/var/backups/nodepilot"
     } else {
@@ -181,6 +186,8 @@ pub async fn run_backup_job(
 
     let filename = format!("{safe_slug}_{ts_slug}.{ext}");
     let archive_path = format!("{dest_dir}/{filename}");
+    // Renamed only when complete, so a failed dump never counts as a kept backup.
+    let partial_path = format!("{archive_path}.partial");
     let container = job.docker_container.trim();
     let docker_prefix = if !container.is_empty() {
         let safe_c = validate_simple_ident(container, "docker container")?;
@@ -192,7 +199,7 @@ pub async fn run_backup_job(
     let dump_cmd = match job.kind.as_str() {
         "files" => {
             let src = validate_safe_path(&job.source_target)?;
-            format!("tar -czf {} {}", shell_quote(&archive_path), shell_quote(src))
+            format!("tar -czf {} {}", shell_quote(&partial_path), shell_quote(src))
         }
         "postgres" => {
             let db_name = validate_simple_ident(&job.source_target, "database name")?;
@@ -202,8 +209,8 @@ pub async fn run_backup_job(
                 validate_simple_ident(&job.db_user, "db user")?
             };
             format!(
-                "{docker_prefix}pg_dump -U {user} {db_name} | gzip > {}",
-                shell_quote(&archive_path)
+                "{docker_prefix}pg_dump --clean --if-exists -U {user} {db_name} | gzip > {}",
+                shell_quote(&partial_path)
             )
         }
         "mysql" => {
@@ -215,14 +222,14 @@ pub async fn run_backup_job(
             };
             format!(
                 "{docker_prefix}mysqldump -u {user} {db_name} | gzip > {}",
-                shell_quote(&archive_path)
+                shell_quote(&partial_path)
             )
         }
         "mongodb" => {
             let db_name = validate_simple_ident(&job.source_target, "database name")?;
             format!(
                 "{docker_prefix}mongodump --db={db_name} --archive --gzip > {}",
-                shell_quote(&archive_path)
+                shell_quote(&partial_path)
             )
         }
         _ => unreachable!(),
@@ -237,14 +244,17 @@ pub async fn run_backup_job(
     );
 
     let full_cmd = format!(
-        "set -o pipefail 2>/dev/null || true\n\
-         mkdir -p {dest} && ({dump_cmd}){prune_step}\n\
+        "{PIPEFAIL}\n\
+         umask 077\n\
+         mkdir -p {dest} && ({dump_cmd}) && mv {part} {arch}{prune_step}\n\
          RC=$?\n\
+         rm -f {part}\n\
          SZ=$(stat -c '%s' {arch} 2>/dev/null || echo 0)\n\
          echo \"__HD_SIZE__=$SZ\"\n\
          exit $RC",
         dest = shell_quote(dest_dir),
-        arch = shell_quote(&archive_path)
+        arch = shell_quote(&archive_path),
+        part = shell_quote(&partial_path)
     );
 
     let out = pool.exec_command(&job.server_id, &full_cmd, 240).await?;
@@ -403,7 +413,7 @@ fn build_restore_command(job: &BackupJob, archive_on_vps: &str) -> AppResult<Str
                 validate_simple_ident(&job.db_user, "db user")?
             };
             Ok(format!(
-                "gunzip -c {} | {docker_prefix}psql -U {user} -d {db_name} 2>&1",
+                "{PIPEFAIL}\ngunzip -c {} | {docker_prefix}psql -v ON_ERROR_STOP=1 --single-transaction -U {user} -d {db_name} 2>&1",
                 shell_quote(arch)
             ))
         }
@@ -415,12 +425,12 @@ fn build_restore_command(job: &BackupJob, archive_on_vps: &str) -> AppResult<Str
                 validate_simple_ident(&job.db_user, "db user")?
             };
             Ok(format!(
-                "gunzip -c {} | {docker_prefix}mysql -u {user} {db_name} 2>&1",
+                "{PIPEFAIL}\ngunzip -c {} | {docker_prefix}mysql -u {user} {db_name} 2>&1",
                 shell_quote(arch)
             ))
         }
         "mongodb" => Ok(format!(
-            "{docker_prefix}mongorestore --archive={} --gzip --drop 2>&1",
+            "{docker_prefix}mongorestore --archive --gzip --drop < {} 2>&1",
             shell_quote(arch)
         )),
         other => Err(AppError::InvalidInput(format!(
@@ -569,6 +579,30 @@ mod tests {
     fn test_sanitize_slug() {
         assert_eq!(sanitize_slug("DB Prod #1!", 36), "DB_Prod__1");
         assert_eq!(sanitize_slug("///", 36), "backup");
+    }
+
+    #[test]
+    fn restore_reports_broken_archives_and_sql_errors() {
+        let mut job = BackupJob {
+            id: "j1".into(),
+            server_id: "s1".into(),
+            name: "db".into(),
+            kind: "postgres".into(),
+            source_target: "app".into(),
+            db_user: String::new(),
+            docker_container: "pg".into(),
+            dest_dir: String::new(),
+            local_dir: String::new(),
+            rclone_remote: String::new(),
+            keep_last: 3,
+            created_at: 0,
+        };
+        let cmd = build_restore_command(&job, "/b/a.sql.gz").unwrap();
+        assert!(cmd.starts_with(PIPEFAIL));
+        assert!(cmd.contains("ON_ERROR_STOP=1 --single-transaction"));
+        job.kind = "mongodb".into();
+        // The archive lives on the host, outside the container.
+        assert!(build_restore_command(&job, "/b/a.archive.gz").unwrap().contains("< '/b/a.archive.gz'"));
     }
 
     #[test]

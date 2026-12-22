@@ -58,7 +58,7 @@ const PLAYBOOKS: Playbook[] = [
     descVi: "Tải gói .deb (amd64) từ Cloudflare Releases.",
     descEn: "Install latest cloudflared .deb (amd64).",
     command:
-      "curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb && dpkg -i /tmp/cloudflared.deb && rm -f /tmp/cloudflared.deb && cloudflared --version",
+      'D=$(mktemp -d) && curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o "$D/cloudflared.deb" && dpkg -i "$D/cloudflared.deb" && rm -rf "$D" && cloudflared --version',
   },
   {
     id: "install-pm2",

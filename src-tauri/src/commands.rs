@@ -42,6 +42,7 @@ use crate::modules::{
     },
     pm2::{self, Pm2Overview},
     proxy::{self, CreateProxySiteInput, ProxyOverview},
+    safe_mode::{is_inspection_command, SAFE_MODE_MESSAGE},
     security::{
         self, AddUfwRuleInput, Fail2BanStatus, FirewallActionResult, SecurityAuditReport, UfwStatus,
     },
@@ -54,6 +55,12 @@ use crate::ssh::sftp;
 use crate::ssh::tunnel::{CreateTunnelInput, SshTunnelInfo};
 use crate::vault::{create_verifier, derive_master_key, generate_salt, verify_key};
 use crate::AppState;
+
+/// Turns Production Safe Mode on or off for the whole backend, MCP included.
+#[tauri::command]
+pub fn safe_mode_set(state: State<'_, AppState>, enabled: bool) {
+    state.safe_mode.set(enabled);
+}
 
 // --- Vault Commands ---
 
@@ -91,9 +98,9 @@ pub async fn vault_setup(
     state: State<'_, AppState>,
     master_password: String,
 ) -> AppResult<VaultStatus> {
-    if master_password.len() < 6 {
+    if master_password.len() < 8 {
         return Err(AppError::InvalidInput(
-            "Master password must be at least 6 characters.".into(),
+            "Master password must be at least 8 characters.".into(),
         ));
     }
     if state.db.get_vault_meta()?.is_some() {
@@ -127,6 +134,11 @@ pub async fn vault_unlock(
     };
     let key = derive_master_key(&master_password, &salt)?;
     verify_key(&key, &v_ct, &v_nonce)?;
+    if let Err(e) = state.db.encrypt_legacy_config_backups(&key) {
+        state
+            .db
+            .log_audit(None, "vault.migrate_backups", "local", "error", &e.to_string());
+    }
     state.vault.set_key(key)?;
     state.ssh_pool.resume();
     if let Ok(k) = state.vault.get_key() {
@@ -399,7 +411,7 @@ pub async fn collect_server_metrics(
                 if !channels.is_empty() {
                     let ch_clone = channels.clone();
                     let ev_id = ev.id.clone();
-                    let title = format!("{} â€” {}", ev.rule_name, ev.server_name);
+                    let title = format!("{} — {}", ev.rule_name, ev.server_name);
                     let msg = ev.message.clone();
                     let (delivered, _) = alerts::dispatch_to_channels(&ch_clone, &title, &msg).await;
                     let _ = state.db.update_alert_event_delivered(&ev_id, delivered);
@@ -428,6 +440,9 @@ pub async fn exec_quick_command(
     command: String,
 ) -> AppResult<ExecCommandOutput> {
     let _ = state.vault.get_key()?;
+    if state.safe_mode.is_on() && !is_inspection_command(&command) {
+        return Err(AppError::InvalidInput(SAFE_MODE_MESSAGE.into()));
+    }
     let out = state.ssh_pool.exec_command(&server_id, &command, 30).await?;
     state.db.log_audit(
         Some(&server_id),
@@ -551,10 +566,11 @@ pub async fn sftp_write_file(
     content: String,
     backup_note: Option<String>,
 ) -> AppResult<WriteFileResult> {
-    let _ = state.vault.get_key()?;
+    let key = state.vault.get_key()?;
     let res = sftp::write_text_file_with_backup(
         &state.ssh_pool,
         &state.db,
+        &key,
         &server_id,
         &path,
         &content,
@@ -613,16 +629,15 @@ pub async fn sftp_delete(
     state: State<'_, AppState>,
     server_id: String,
     path: String,
-    is_dir: bool,
 ) -> AppResult<()> {
     let _ = state.vault.get_key()?;
-    sftp::delete_entry(&state.ssh_pool, &server_id, &path, is_dir).await?;
+    sftp::delete_entry(&state.ssh_pool, &server_id, &path).await?;
     state.db.log_audit(
         Some(&server_id),
         "sftp.delete",
         &path,
         "ok",
-        if is_dir { "Deleted directory" } else { "Deleted file" },
+        "Deleted",
     );
     Ok(())
 }
@@ -690,19 +705,20 @@ pub async fn list_config_backups(
     server_id: String,
     remote_path: Option<String>,
 ) -> AppResult<Vec<ConfigBackupRecord>> {
-    let _ = state.vault.get_key()?;
+    let key = state.vault.get_key()?;
     state
         .db
-        .list_config_backups(&server_id, remote_path.as_deref())
+        .list_config_backups(&key, &server_id, remote_path.as_deref())
 }
 
 #[tauri::command]
 pub async fn restore_config_backup(state: State<'_, AppState>, backup_id: String) -> AppResult<()> {
-    let _ = state.vault.get_key()?;
-    let backup = state.db.get_config_backup(&backup_id)?;
+    let key = state.vault.get_key()?;
+    let backup = state.db.get_config_backup(&key, &backup_id)?;
     sftp::write_text_file_with_backup(
         &state.ssh_pool,
         &state.db,
+        &key,
         &backup.server_id,
         &backup.remote_path,
         &backup.content,
@@ -995,7 +1011,7 @@ pub async fn security_ufw_confirm_keep(
         "ufw.confirm",
         &token,
         "ok",
-        "Confirmed SSH connectivity â€” anti-lockout rollback cancelled",
+        "Confirmed SSH connectivity — anti-lockout rollback cancelled",
     );
     Ok(())
 }
@@ -1340,8 +1356,9 @@ pub async fn proxy_save_site(
     server_id: String,
     input: CreateProxySiteInput,
 ) -> AppResult<ExecCommandOutput> {
-    let _ = state.vault.get_key()?;
-    let out = proxy::create_or_update_site(&state.ssh_pool, &state.db, &server_id, &input).await?;
+    let key = state.vault.get_key()?;
+    let out =
+        proxy::create_or_update_site(&state.ssh_pool, &state.db, &key, &server_id, &input).await?;
     state.db.log_audit(
         Some(&server_id),
         "nginx.save_site",
@@ -1519,10 +1536,11 @@ pub async fn cf_tunnel_save_config(
     config_path: String,
     content: String,
 ) -> AppResult<ExecCommandOutput> {
-    let _ = state.vault.get_key()?;
+    let key = state.vault.get_key()?;
     let out = cloudflare::save_config_yaml(
         &state.ssh_pool,
         &state.db,
+        &key,
         &server_id,
         &config_path,
         &content,
@@ -2503,8 +2521,9 @@ pub async fn local_open_path(state: State<'_, AppState>, path: String) -> AppRes
     }
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", &path])
+        // Not `cmd /C start`: it would run what follows a `&` in the file name.
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", &path])
             .spawn()
             .map_err(|e| AppError::Io(format!("Cannot open file: {e}")))?;
     }
@@ -2558,7 +2577,7 @@ pub async fn open_external_url(url: String) -> AppResult<()> {
     Ok(())
 }
 
-// â”€â”€â”€ v1.2 Database Viewer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── v1.2 Database Viewer ───────────────────────────────────────────────────
 
 #[tauri::command]
 pub async fn db_list_databases(
@@ -2601,6 +2620,7 @@ pub async fn db_run_query(
     readonly_only: bool,
 ) -> AppResult<DbQueryResult> {
     let _ = state.vault.get_key()?;
+    let readonly_only = readonly_only || state.safe_mode.is_on();
     let res = database::run_query(&state.ssh_pool, &server_id, &spec, &query, readonly_only).await?;
     let _ = state.db.log_audit(
         Some(&server_id),
@@ -2612,7 +2632,7 @@ pub async fn db_run_query(
     Ok(res)
 }
 
-// â”€â”€â”€ v1.2 Git Deploy â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── v1.2 Git Deploy ────────────────────────────────────────────────────────
 
 #[tauri::command]
 pub async fn deploy_list_projects(
@@ -2670,7 +2690,7 @@ pub async fn deploy_run_project(
     Ok(res)
 }
 
-// â”€â”€â”€ v1.2 Uptime & Healthcheck â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── v1.2 Uptime & Healthcheck ──────────────────────────────────────────────
 
 #[tauri::command]
 pub async fn uptime_list_monitors(state: State<'_, AppState>) -> AppResult<Vec<UptimeMonitorRecord>> {
@@ -2706,7 +2726,7 @@ pub async fn uptime_check_now(
     Ok(res)
 }
 
-// â”€â”€â”€ v1.2 Encrypted VPS Runbook Notes â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── v1.2 Encrypted VPS Runbook Notes ───────────────────────────────────────
 
 #[tauri::command]
 pub async fn server_note_get(state: State<'_, AppState>, server_id: String) -> AppResult<String> {
@@ -2724,7 +2744,7 @@ pub async fn server_note_save(
     state.db.save_server_note(&server_id, &content, &key)
 }
 
-// â”€â”€â”€ v1.2 MCP Auto-Approve Rules â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── v1.2 MCP Auto-Approve Rules ────────────────────────────────────────────
 
 #[tauri::command]
 pub async fn mcp_list_auto_approve_rules(
@@ -2750,7 +2770,7 @@ pub async fn mcp_delete_auto_approve_rule(state: State<'_, AppState>, id: String
     state.db.delete_mcp_auto_approve_rule(&id)
 }
 
-// â”€â”€â”€ v1.2 Security: Active Connections, Users & SSHD Hardening â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── v1.2 Security: Active Connections, Users & SSHD Hardening ──────────────
 
 #[tauri::command]
 pub async fn security_list_connections(
@@ -2809,7 +2829,7 @@ pub async fn security_apply_sshd_hardening(
 }
 
 
-// â”€â”€â”€ v1.2 Process Kill, SFTP Grep/Archive, Caddy, VPN, Update & Logs â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── v1.2 Process Kill, SFTP Grep/Archive, Caddy, VPN, Update & Logs ────────
 
 #[tauri::command]
 pub async fn process_kill(

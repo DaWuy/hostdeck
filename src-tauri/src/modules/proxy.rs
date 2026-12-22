@@ -105,6 +105,7 @@ pub async fn get_overview(pool: &SshPool, server_id: &str) -> AppResult<ProxyOve
 pub async fn create_or_update_site(
     pool: &SshPool,
     db: &Database,
+    master_key: &[u8; 32],
     server_id: &str,
     input: &CreateProxySiteInput,
 ) -> AppResult<ExecCommandOutput> {
@@ -146,6 +147,7 @@ pub async fn create_or_update_site(
     {
         if !prev.stdout.trim().is_empty() {
             let _ = db.save_config_backup(
+                master_key,
                 server_id,
                 &avail_path,
                 &prev.stdout,
@@ -163,17 +165,21 @@ pub async fn create_or_update_site(
     // Safe atomic deploy: backup temp -> write -> `nginx -t` -> reload (or revert on syntax error!)
     let cmd = format!(
         "mkdir -p /etc/nginx/sites-available /etc/nginx/sites-enabled && \
+         rm -f {avail}.npbak {avail}.nplink && \
          (cp {avail} {avail}.npbak 2>/dev/null || true) && \
+         (cp -a {enabled} {avail}.nplink 2>/dev/null || true) && \
          printf '%s' {cfg} > {avail} && \
          {link_cmd} && \
          if nginx -t 2>&1; then \
-           rm -f {avail}.npbak; \
+           rm -f {avail}.npbak {avail}.nplink; \
            (systemctl reload nginx 2>&1 || nginx -s reload 2>&1); \
          else \
            (mv {avail}.npbak {avail} 2>/dev/null || rm -f {avail}); \
+           rm -f {enabled}; mv {avail}.nplink {enabled} 2>/dev/null; \
            exit 1; \
          fi",
         avail = shell_quote(&avail_path),
+        enabled = shell_quote(&enabled_path),
         cfg = shell_quote(&config),
     );
 
