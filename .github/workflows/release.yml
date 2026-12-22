@@ -35,6 +35,10 @@ jobs:
       - name: Build frontend
         run: npm run build
 
+      - name: Run frontend tests
+        shell: bash
+        run: node --test tests/*.mjs
+
       - name: Run Rust tests
         working-directory: src-tauri
         run: cargo test
