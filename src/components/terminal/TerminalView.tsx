@@ -31,6 +31,7 @@ import { extractErrorMessage } from "../../lib/format";
 import type { TerminalClosedEvent, TerminalDataEvent } from "../../lib/types";
 import { useSnippetOrder } from "./useSnippetOrder";
 import { SplitResizer, splitTemplate, useSplitRatio } from "./SplitResizer";
+import { createCopyKeyHandler } from "./terminalCopy";
 
 interface Props {
   visible: boolean;
@@ -225,6 +226,13 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
       term.loadAddon(fit);
       term.loadAddon(new WebLinksAddon());
       term.open(hostEl);
+      // my-edition: Ctrl+C with a selection copies instead of interrupting the program
+      term.attachCustomKeyEventHandler(
+        createCopyKeyHandler(term, {
+          writeText: (text) => navigator.clipboard.writeText(text),
+          onError: (err) => pushToast("error", extractErrorMessage(err)),
+        })
+      );
 
       const buffered = pendingOutputRef.current.get(tab.sessionId);
       if (buffered) {
