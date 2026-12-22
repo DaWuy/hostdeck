@@ -288,7 +288,11 @@ export const MonitorView: React.FC = () => {
       }))
     ) return;
     try {
-      await api.execQuickCommand(server.id, "sudo reboot || reboot");
+      // Delayed, so that the command can report success before the connection drops
+      await api.execQuickCommand(
+        server.id,
+        "nohup sh -c 'sleep 1; sudo -n reboot || reboot' >/dev/null 2>&1 &"
+      );
       pushToast("warning", lang === "vi" ? `Đã gửi lệnh khởi động lại tới ${server.name}.` : `Reboot signal sent to ${server.name}.`);
     } catch (err) {
       pushToast("error", extractErrorMessage(err));

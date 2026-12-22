@@ -116,7 +116,6 @@ interface AppState {
   setLang: (lang: "vi" | "en") => void;
   setTheme: (theme: ThemeMode) => void;
   toggleTheme: () => void;
-  setHideIps: (hide: boolean) => void;
   toggleHideIps: () => void;
   toggleSafeMode: () => void;
   checkAppUpdate: () => Promise<void>;
@@ -286,15 +285,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ theme: next });
   },
 
-  setHideIps: (hideIps) => {
-    try {
-      window.localStorage.setItem("nodepilot_hide_ips", hideIps ? "1" : "0");
-    } catch {
-      // ignore
-    }
-    set({ hideIps });
-  },
-
   toggleHideIps: () => {
     const next = !get().hideIps;
     try {
@@ -313,6 +303,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       // ignore
     }
     set({ safeMode: next });
+    void api.safeModeSet(next).catch((e) => get().pushToast("error", extractErrorMessage(e)));
     const lang = get().lang;
     get().pushToast(
       next ? "warning" : "info",

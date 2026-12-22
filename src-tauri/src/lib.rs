@@ -16,6 +16,7 @@ use tauri::Manager;
 use crate::db::Database;
 use crate::mock_vps::DemoVpsManager;
 use crate::modules::mcp_server::McpLocalServer;
+use crate::modules::safe_mode::{SafeMode, SAFE_MODE_MESSAGE};
 use crate::monitor::MonitorCache;
 use crate::ssh::pool::SshPool;
 use crate::ssh::terminal::TerminalManager;
@@ -31,6 +32,25 @@ pub struct AppState {
     pub monitor: Arc<MonitorCache>,
     pub demo_vps: DemoVpsManager,
     pub mcp_server: McpLocalServer,
+    pub safe_mode: SafeMode,
+}
+
+type IpcHandler = Box<dyn Fn(tauri::ipc::Invoke) -> bool + Send + Sync>;
+
+/// Rejects server-changing commands while Safe Mode is on, before they reach their handler.
+fn guard_safe_mode(handler: IpcHandler) -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync {
+    move |invoke| {
+        let blocked = invoke
+            .message
+            .webview()
+            .try_state::<AppState>()
+            .is_some_and(|st| st.safe_mode.blocks(invoke.message.command()));
+        if blocked {
+            invoke.resolver.reject(SAFE_MODE_MESSAGE);
+            return true;
+        }
+        handler(invoke)
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -44,7 +64,8 @@ pub fn run() {
                 .expect("Failed to resolve Tauri app_data_dir");
             let db_path = data_dir.join("nodepilot.db");
             let db = Database::open(&db_path).expect("Failed to initialize Hostdeck SQLite DB");
-            let mcp_server = McpLocalServer::default();
+            let safe_mode = SafeMode::default();
+            let mcp_server = McpLocalServer::with_safe_mode(safe_mode.clone());
             mcp_server.set_app_handle(app.handle().clone());
 
             app.manage(AppState {
@@ -56,6 +77,7 @@ pub fn run() {
                 monitor: Arc::new(MonitorCache::default()),
                 demo_vps: DemoVpsManager::default(),
                 mcp_server,
+                safe_mode,
             });
 
             // Native System Tray (keeps MCP Server & SSH Tunnels alive in background)
@@ -117,7 +139,8 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(guard_safe_mode(Box::new(tauri::generate_handler![
+            commands::safe_mode_set,
             commands::vault_status,
             commands::vault_setup,
             commands::vault_unlock,
@@ -323,7 +346,7 @@ pub fn run() {
             commands::db_export_sql,
             commands::db_redis_set_key,
             commands::db_redis_delete_key,
-        ])
+        ])))
         .run(tauri::generate_context!())
         .expect("error while running NodePilot application");
 }
@@ -431,6 +454,7 @@ mod integration_tests {
         let write_res = sftp::write_text_file_with_backup(
             &pool,
             &db,
+            &master_key,
             &server_id,
             "/etc/nginx/nginx.conf",
             &updated,
@@ -446,7 +470,7 @@ mod integration_tests {
         assert!(reread.contains("worker_connections 4096;"));
 
         // Verify Config Time-Machine backup content matches original
-        let backup = db.get_config_backup(&backup_id).unwrap();
+        let backup = db.get_config_backup(&master_key, &backup_id).unwrap();
         assert_eq!(backup.content, orig);
 
         // 7. Phase 2 E2E: Systemd Services & Log Center
@@ -587,6 +611,7 @@ mod integration_tests {
         modules::proxy::create_or_update_site(
             &pool,
             &db,
+            &master_key,
             &server_id,
             &modules::proxy::CreateProxySiteInput {
                 site_name: "billing.conf".into(),

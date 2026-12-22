@@ -249,18 +249,6 @@ button:focus-visible {
 }
 
 /* Các lớp nền/control ngữ nghĩa chuẩn Enterprise (tự chuyển Sáng Clean ↔ Tối Midnight) */
-.glass-panel,
-.np-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 0.875rem;
-}
-
-.np-panel-inset {
-  background: var(--background);
-  border: 1px solid var(--border);
-}
-
 .np-btn {
   background: var(--secondary);
   border: 1px solid transparent;

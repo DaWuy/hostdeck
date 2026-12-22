@@ -272,10 +272,9 @@ pub async fn delete_ufw_rule(
     }
     let mut rollback_token = None;
     if anti_lockout {
-        // Safeguard: ensure port 22 stays reachable if user accidentally deletes SSH allow rule
-        rollback_token = Some(
-            arm_anti_lockout_rollback(pool, server_id, "ufw allow 22/tcp").await?,
-        );
+        // Safeguard: reopen the port this session came in on if the SSH allow rule was deleted
+        let undo = "P=${SSH_CONNECTION##* }; ufw allow ${P:-22}/tcp";
+        rollback_token = Some(arm_anti_lockout_rollback(pool, server_id, undo).await?);
     }
 
     let cmd = format!("ufw --force delete {rule_number} 2>&1");

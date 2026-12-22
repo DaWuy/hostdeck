@@ -111,32 +111,32 @@ pub async fn get_overview(pool: &SshPool, server_id: &str) -> AppResult<Cloudfla
     Ok(parse_cloudflare_overview(&out.stdout))
 }
 
-pub async fn install_binary(pool: &SshPool, server_id: &str) -> AppResult<ExecCommandOutput> {
-    let cmd = r#"ARCH=$(uname -m)
-case "$ARCH" in
+/// Downloads into a private directory: in a shared one, another user could swap the binary
+/// before it is installed as root.
+const INSTALL_CLOUDFLARED: &str = r#"case "$(uname -m)" in
   x86_64|amd64) BIN="cloudflared-linux-amd64" ;;
   aarch64|arm64) BIN="cloudflared-linux-arm64" ;;
   armv7l|armhf) BIN="cloudflared-linux-arm" ;;
-  *) echo "Unsupported arch: $ARCH" >&2; exit 1 ;;
+  *) echo "Unsupported arch: $(uname -m)" >&2; exit 1 ;;
 esac
-URL="https://github.com/cloudflare/cloudflared/releases/latest/download/${BIN}"
-TMP="/tmp/cloudflared.$$"
+URL="https://github.com/cloudflare/cloudflared/releases/latest/download/$BIN"
+TMP=$(mktemp -d) || exit 1
+trap 'rm -rf "$TMP"' EXIT
 if command -v curl >/dev/null 2>&1; then
-  curl -fsSL "$URL" -o "$TMP"
+  curl -fsSL "$URL" -o "$TMP/cloudflared" || exit 1
 elif command -v wget >/dev/null 2>&1; then
-  wget -qO "$TMP" "$URL"
+  wget -qO "$TMP/cloudflared" "$URL" || exit 1
 else
   echo "curl or wget is required" >&2
   exit 1
 fi
-chmod +x "$TMP"
-if [ "$(id -u)" -eq 0 ]; then
-  mv "$TMP" /usr/local/bin/cloudflared
-else
-  sudo mv "$TMP" /usr/local/bin/cloudflared
-fi
+SUDO=""
+[ "$(id -u)" -eq 0 ] || SUDO="sudo"
+$SUDO install -o root -g root -m 0755 "$TMP/cloudflared" /usr/local/bin/cloudflared || exit 1
 /usr/local/bin/cloudflared --version"#;
-    pool.exec_command(server_id, cmd, 90).await
+
+pub async fn install_binary(pool: &SshPool, server_id: &str) -> AppResult<ExecCommandOutput> {
+    pool.exec_command(server_id, INSTALL_CLOUDFLARED, 90).await
 }
 
 pub async fn setup_token_service(
@@ -147,16 +147,9 @@ pub async fn setup_token_service(
     let safe_token = validate_cf_token(token)?;
     let cmd = format!(
         r#"if ! command -v cloudflared >/dev/null 2>&1; then
-  ARCH=$(uname -m)
-  case "$ARCH" in
-    x86_64|amd64) BIN="cloudflared-linux-amd64" ;;
-    aarch64|arm64) BIN="cloudflared-linux-arm64" ;;
-    armv7l|armhf) BIN="cloudflared-linux-arm" ;;
-    *) echo "Unsupported arch: $ARCH" >&2; exit 1 ;;
-  esac
-  URL="https://github.com/cloudflare/cloudflared/releases/latest/download/${{BIN}}"
-  if command -v curl >/dev/null 2>&1; then curl -fsSL "$URL" -o /usr/local/bin/cloudflared; else wget -qO /usr/local/bin/cloudflared "$URL"; fi
-  chmod +x /usr/local/bin/cloudflared
+(
+{INSTALL_CLOUDFLARED}
+) || exit 1
 fi
 (cloudflared service uninstall 2>/dev/null || true)
 cloudflared service install {tok} 2>&1
@@ -209,6 +202,7 @@ pub async fn control_service(
 pub async fn save_config_yaml(
     pool: &SshPool,
     db: &Database,
+    master_key: &[u8; 32],
     server_id: &str,
     config_path: &str,
     content: &str,
@@ -234,6 +228,7 @@ pub async fn save_config_yaml(
     {
         if !prev.stdout.trim().is_empty() {
             let _ = db.save_config_backup(
+                master_key,
                 server_id,
                 safe_path,
                 &prev.stdout,

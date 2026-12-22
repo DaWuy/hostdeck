@@ -56,7 +56,7 @@ Desktop Linux VPS manager. Runs locally with no cloud sync and no required serve
 - Agentless SSH metrics with local history charts (15m / 1h / 6h / 24h) and a searchable Process Manager (`SIGTERM` / `SIGKILL`).
 - Multi-tab SSH terminal that automatically switches (or opens) the matching shell when you click another server, supports horizontal/vertical split, `{{var}}` snippet templates, optional session log recording, and multi-VPS broadcast / batch execution.
 - Quick server import from local `~/.ssh/config` or by pasting a full `ssh -i ~/.ssh/key root@host -p 2222` command.
-- Quick search (`Ctrl+K`), **Production Safe Mode** (blocks destructive actions), and optional **System Tray** mode on close to keep SSH Tunnels and the MCP server running in the background.
+- Quick search (`Ctrl+K`), **Production Safe Mode** (the backend refuses server-changing actions, MCP write tools included; the interactive terminal stays usable), and optional **System Tray** mode on close to keep SSH Tunnels and the MCP server running in the background.
 
 ### Dual-Pane SFTP, `.env` Editor & Time Machine
 - Side-by-side local and VPS file browsers with editable path bars on both panes, drag-and-drop file/folder uploads, downloads, `chmod`, extract (`.zip`/`.tar.gz`/`.tgz`/`.tar.xz`), and compress (`.tar.gz`).
@@ -175,7 +175,7 @@ claude mcp add --transport http hostdeck http://127.0.0.1:39281/mcp --header "Au
 | `Ask each` | 17 | Adds `exec_command`, `sftp_write_file`, and `pm2_action`. Prompts for approval before running, with optional wildcard **Auto-Approve Rules** (e.g. `pm2 reload *`). |
 | `Full exec` | 17 | Runs write tools directly without prompting. |
 
-- **Command Guard** (always active): blocks destructive commands (`rm -rf /`, `rm -fr /*`, `mkfs`, `dd` writing to `/dev/*`, `shutdown`/`reboot`/`poweroff`, fork bombs).
+- **Command Guard** (always active): blocks destructive commands (`rm -rf /`, `rm -fr /*`, `mkfs`, `dd` writing to `/dev/*`, `shutdown`/`reboot`/`poweroff`, fork bombs, recursive delete/chmod/chown of system directories). It catches accidents, it is not a sandbox: keep **Ask** mode on for agents you do not fully trust.
 - **Time Machine Rollback**: every `sftp_write_file` call saves a backup first, with a `Rollback` button inside the MCP call history.
 
 <details>
@@ -208,7 +208,7 @@ claude mcp add --transport http hostdeck http://127.0.0.1:39281/mcp --header "Au
 ## Storage & Security
 
 - **Data file**: `%APPDATA%\com.nodepilot.app\nodepilot.db`
-- **Local encryption**: SSH passwords, private keys, DB connection passwords, runbook notes, MCP Bearer Token, and alert webhooks are encrypted with your master password and wiped from memory when locked.
+- **Local encryption**: SSH passwords, private keys, DB connection passwords, runbook notes, Time Machine snapshots, MCP Bearer Token, and alert webhooks are encrypted with your master password and wiped from memory when locked.
 - **Host key verification**: TOFU (Trust On First Use) alerts you immediately if a server's SSH fingerprint changes.
 - **Auto-lock**: Locks the vault and closes active SSH sessions after inactivity (15 minutes by default, configurable in Settings).
 - **Backup & transfer**: Export/import all vault data as a password-protected `.npvault` file in **Settings**.
@@ -227,7 +227,7 @@ npm install
 # 2. Run in development mode
 npm run tauri:dev
 
-# 3. Run Rust test suite (50 tests: Vault, SSH, PPK, Cloudflare Access, DB, Backup, PM2, MCP Server, Command Guard, E2E)
+# 3. Run Rust test suite (63 tests: Vault, SSH, PPK, Cloudflare Access, DB, Backup, PM2, MCP Server, Command Guard, E2E)
 cd src-tauri
 cargo test
 

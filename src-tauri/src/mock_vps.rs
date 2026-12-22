@@ -755,7 +755,7 @@ udp   UNCONN 0      0      0.0.0.0:51820       0.0.0.0:*         users:((\"wireg
 
         // Backup restore
         if trimmed.starts_with("tar -xzf ")
-            || trimmed.starts_with("gunzip -c ")
+            || trimmed.contains("\ngunzip -c ")
             || trimmed.contains("mongorestore ")
         {
             return ("Restore completed successfully.\n".into(), 0);

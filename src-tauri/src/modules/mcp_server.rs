@@ -14,6 +14,8 @@ use uuid::Uuid;
 
 use crate::db::Database;
 use crate::error::{AppError, AppResult};
+use crate::modules::command_guard::check_command_guard;
+use crate::modules::safe_mode::{SafeMode, SAFE_MODE_MESSAGE};
 use crate::modules::{cloudflare, database, docker, network, ops, pm2, systemd};
 use crate::monitor::{MonitorCache, METRICS_BATCH_COMMAND};
 use crate::ssh::pool::SshPool;
@@ -78,6 +80,7 @@ pub struct McpApprovalRequest {
     pub server_id: String,
     pub server_name: String,
     pub summary: String,
+    pub subject: String,
     pub command: Option<String>,
     pub path: Option<String>,
     pub content_preview: Option<String>,
@@ -134,6 +137,7 @@ struct InnerState {
 
 pub struct McpLocalServer {
     inner: Arc<Mutex<InnerState>>,
+    safe_mode: SafeMode,
 }
 
 impl Default for McpLocalServer {
@@ -152,6 +156,7 @@ impl Default for McpLocalServer {
                 app_handle: None,
                 shutdown_tx: None,
             })),
+            safe_mode: SafeMode::default(),
         }
     }
 }
@@ -160,74 +165,6 @@ pub fn generate_mcp_token() -> String {
     let mut bytes = [0u8; 20];
     rand::thread_rng().fill_bytes(&mut bytes);
     format!("hd_mcp_{}", hex::encode(bytes))
-}
-
-/// Hard safety guard blocking catastrophic commands even when Full Exec is enabled.
-pub fn check_command_guard(command: &str) -> Result<(), String> {
-    let normalized = command
-        .to_ascii_lowercase()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-
-    // Fork bomb
-    if normalized.contains(":(){ :|:& };:") || normalized.contains(":(){:|:&};:") {
-        return Err("Blocked by Command Guard: fork bomb pattern detected.".into());
-    }
-
-    // Disk wipe / formatting
-    if normalized.contains("mkfs.") || normalized.contains(" mkfs ") || normalized.starts_with("mkfs ") {
-        return Err("Blocked by Command Guard: filesystem format (mkfs) is forbidden via MCP.".into());
-    }
-    if normalized.contains("dd ") && normalized.contains("of=/dev/") {
-        return Err("Blocked by Command Guard: raw block device write (dd of=/dev/...) is forbidden.".into());
-    }
-    if normalized.contains("> /dev/sd")
-        || normalized.contains(">/dev/sd")
-        || normalized.contains("> /dev/nvme")
-        || normalized.contains(">/dev/nvme")
-        || normalized.contains("> /dev/vd")
-        || normalized.contains(">/dev/vd")
-    {
-        return Err("Blocked by Command Guard: redirecting output to raw disk device is forbidden.".into());
-    }
-
-    // Root filesystem wipe (`rm -rf /`, `rm -fr /*`, `rm -rf --no-preserve-root /`)
-    if normalized.contains("rm ") && (normalized.contains(" -rf ") || normalized.contains(" -fr ") || normalized.contains("--no-preserve-root")) {
-        for tok in normalized.split_whitespace() {
-            let clean = tok.trim_matches(|c| c == '"' || c == '\'' || c == ';');
-            if clean == "/" || clean == "/*" {
-                return Err("Blocked by Command Guard: deleting root filesystem ('/' or '/*') is forbidden.".into());
-            }
-        }
-    }
-
-    // Destructive recursive chmod on root
-    if normalized.contains("chmod ") && normalized.contains("-r") && normalized.contains("777") {
-        for tok in normalized.split_whitespace() {
-            if tok.trim_matches(|c| c == '"' || c == '\'' || c == ';') == "/" {
-                return Err("Blocked by Command Guard: recursive chmod 777 on '/' is forbidden.".into());
-            }
-        }
-    }
-
-    // Hard host poweroff / shutdown
-    let segments = normalized.split(|c| c == ';' || c == '&' || c == '|');
-    for seg in segments {
-        let s = seg.trim().trim_start_matches("sudo ").trim();
-        if s == "poweroff"
-            || s == "halt"
-            || s.starts_with("poweroff ")
-            || s.starts_with("halt ")
-            || s.starts_with("shutdown ")
-            || s == "shutdown"
-            || s == "init 0"
-        {
-            return Err("Blocked by Command Guard: host shutdown/poweroff is disabled via MCP.".into());
-        }
-    }
-
-    Ok(())
 }
 
 pub fn exposed_tool_details(permission_mode: &str) -> Vec<McpExposedTool> {
@@ -551,6 +488,10 @@ fn tool_definitions(permission_mode: &str) -> Vec<Value> {
 }
 
 impl McpLocalServer {
+    pub fn with_safe_mode(safe_mode: SafeMode) -> Self {
+        Self { safe_mode, ..Self::default() }
+    }
+
     pub fn set_app_handle(&self, handle: AppHandle) {
         self.inner.lock().unwrap().app_handle = Some(handle);
     }
@@ -698,6 +639,7 @@ impl McpLocalServer {
         }
 
         let inner = Arc::clone(&self.inner);
+        let safe_mode = self.safe_mode.clone();
         tokio::spawn(async move {
             loop {
                 tokio::select! {
@@ -711,8 +653,9 @@ impl McpLocalServer {
                         let vault_c = Arc::clone(&vault);
                         let pool_c = Arc::clone(&ssh_pool);
                         let mon_c = Arc::clone(&monitor);
+                        let safe_c = safe_mode.clone();
                         tokio::spawn(async move {
-                            let _ = handle_connection(stream, inner_c, db_c, vault_c, pool_c, mon_c).await;
+                            let _ = handle_connection(stream, inner_c, safe_c, db_c, vault_c, pool_c, mon_c).await;
                         });
                     }
                 }
@@ -852,6 +795,7 @@ async fn request_user_approval(
 async fn handle_connection(
     mut stream: TcpStream,
     inner: Arc<Mutex<InnerState>>,
+    safe_mode: SafeMode,
     db: Arc<Database>,
     vault: Arc<VaultState>,
     ssh_pool: Arc<SshPool>,
@@ -862,8 +806,9 @@ async fn handle_connection(
     let mut header_end: Option<usize> = None;
     let mut content_length: usize = 0;
 
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
     loop {
-        let n = tokio::time::timeout(std::time::Duration::from_secs(10), stream.read(&mut chunk))
+        let n = tokio::time::timeout_at(deadline, stream.read(&mut chunk))
             .await
             .map_err(|_| AppError::Io("HTTP read timeout".into()))??;
         if n == 0 {
@@ -904,8 +849,14 @@ async fn handle_connection(
     let method = parts.next().unwrap_or("");
     let path = parts.next().unwrap_or("/");
 
-    if method == "OPTIONS" {
-        write_http(&mut stream, "204 No Content", "text/plain", "").await?;
+    // MCP clients are local programs. Only a web page sends an Origin, and none may call this.
+    let from_web_page = hdr_str
+        .lines()
+        .skip(1)
+        .filter_map(|line| line.split_once(':'))
+        .any(|(name, _)| name.trim().eq_ignore_ascii_case("origin"));
+    if from_web_page {
+        write_http(&mut stream, "403 Forbidden", "application/json", r#"{"error":"Browser requests are not allowed"}"#).await?;
         return Ok(());
     }
 
@@ -1016,13 +967,14 @@ async fn handle_connection(
                 .or_else(|| args.get("server"))
                 .and_then(|v| v.as_str())
                 .map(str::to_string);
-            let args_preview = serde_json::to_string(&args)
+            let args_preview = serde_json::to_string(&redact_secrets(&args))
                 .unwrap_or_else(|_| "{}".into())
                 .chars()
                 .take(400)
                 .collect::<String>();
 
-            match vault.get_key() {
+            let vault_key = vault.get_key();
+            match vault_key {
                 Err(_) => json!({
                     "jsonrpc": "2.0",
                     "id": req_id,
@@ -1031,7 +983,7 @@ async fn handle_connection(
                         "content": [{ "type": "text", "text": "Hostdeck Vault is locked. Unlock Hostdeck first." }]
                     }
                 }),
-                Ok(master_key) => {
+                Ok(_) => {
                     let resolved_srv = resolve_server_meta(&args, &db, &ssh_pool).await.ok();
                     let srv_id_opt = resolved_srv.as_ref().map(|(id, _)| id.clone()).or(raw_srv.clone());
                     let srv_name_opt = resolved_srv.as_ref().map(|(_, name)| name.clone()).or(raw_srv);
@@ -1041,7 +993,9 @@ async fn handle_connection(
 
                     // Pre-check Command Guard & Human Approval when calling a write tool
                     if is_write_tool(tool_name) {
-                        if !allow_exec {
+                        if safe_mode.is_on() {
+                            gate_error = Some(AppError::InvalidInput(SAFE_MODE_MESSAGE.into()));
+                        } else if !allow_exec {
                             gate_error = Some(AppError::InvalidInput(format!(
                                 "{tool_name} is disabled while Hostdeck MCP Server is in Read-Only mode."
                             )));
@@ -1055,24 +1009,7 @@ async fn handle_connection(
                             }
                             if gate_error.is_none() && permission_mode == "ask" {
                                 // Check user-defined Auto-Approve Rules (Command Guard already passed above!)
-                                let subject = match tool_name {
-                                    "exec_command" | "vps_exec_command" => args
-                                        .get("command")
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("")
-                                        .to_string(),
-                                    "sftp_write_file" => args
-                                        .get("path")
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("")
-                                        .to_string(),
-                                    "pm2_action" => format!(
-                                        "{} {}",
-                                        args.get("action").and_then(|v| v.as_str()).unwrap_or(""),
-                                        args.get("target").and_then(|v| v.as_str()).unwrap_or("")
-                                    ),
-                                    _ => String::new(),
-                                };
+                                let subject = approval_subject(tool_name, &args);
                                 let auto_rules = db.list_mcp_auto_approve_rules().unwrap_or_default();
                                 let auto_allowed =
                                     ops::matches_any_auto_approve_rule(&auto_rules, tool_name, &subject);
@@ -1086,6 +1023,9 @@ async fn handle_connection(
                                     );
                                     if let Err(e) = request_user_approval(&inner, req_obj).await {
                                         gate_error = Some(e);
+                                    } else if safe_mode.is_on() {
+                                        gate_error =
+                                            Some(AppError::InvalidInput(SAFE_MODE_MESSAGE.into()));
                                     }
                                 }
                             }
@@ -1094,12 +1034,14 @@ async fn handle_connection(
 
                     let exec_res = match gate_error {
                         Some(err) => Err(err),
+                        // Read after the approval wait: the vault may have been locked or rekeyed.
                         None => {
+                            let master_key = vault.get_key().ok();
                             execute_hostdeck_tool_with_vault(
                                 tool_name,
                                 &args,
                                 allow_exec,
-                                Some(&master_key),
+                                master_key.as_deref(),
                                 &db,
                                 &ssh_pool,
                                 &monitor,
@@ -1174,18 +1116,40 @@ async fn handle_connection(
     Ok(())
 }
 
+/// Copy of the tool arguments that is safe to keep in the call history.
+fn redact_secrets(args: &Value) -> Value {
+    let mut copy = args.clone();
+    if let Some(password) = copy.get_mut("password") {
+        *password = json!("***");
+    }
+    copy
+}
+
+/// What an auto-approve rule is matched against, and what "always allow" stores.
+fn approval_subject(tool: &str, args: &Value) -> String {
+    let arg = |name: &str| args.get(name).and_then(|v| v.as_str()).unwrap_or("");
+    match tool {
+        "exec_command" | "vps_exec_command" => arg("command").to_string(),
+        "sftp_write_file" => arg("path").to_string(),
+        "pm2_action" => format!("{} {}", arg("action"), arg("target")),
+        _ => String::new(),
+    }
+}
+
 fn build_approval_request(
     tool: &str,
     args: &Value,
     server_id: &str,
     server_name: &str,
 ) -> McpApprovalRequest {
-    let command = args.get("command").and_then(|v| v.as_str()).map(str::to_string);
-    let path = args.get("path").and_then(|v| v.as_str()).map(str::to_string);
-    let content_preview = args
-        .get("content")
-        .and_then(|v| v.as_str())
-        .map(|s| s.chars().take(1200).collect());
+    // Only the arguments this tool really uses: an extra one must not mislead the reviewer.
+    let is_file = tool == "sftp_write_file";
+    let is_exec = matches!(tool, "exec_command" | "vps_exec_command");
+    let arg = |name: &str| args.get(name).and_then(|v| v.as_str()).map(str::to_string);
+    let command = arg("command").filter(|_| is_exec);
+    let path = arg("path").filter(|_| is_file);
+    // Shown in full: a cut preview would let the tail of a file be approved unseen.
+    let content_preview = arg("content").filter(|_| is_file);
 
     let summary = match tool {
         "exec_command" | "vps_exec_command" => {
@@ -1211,6 +1175,7 @@ fn build_approval_request(
         server_id: server_id.to_string(),
         server_name: server_name.to_string(),
         summary,
+        subject: approval_subject(tool, args),
         command,
         path,
         content_preview,
@@ -1600,7 +1565,9 @@ pub async fn execute_hostdeck_tool_with_vault(
                 .get("note")
                 .and_then(|v| v.as_str())
                 .unwrap_or("MCP write backup");
-            let res = sftp::write_text_file_with_backup(ssh_pool, db, &sid, &path, content, note).await?;
+            let key = master_key.ok_or(AppError::VaultLocked)?;
+            let res =
+                sftp::write_text_file_with_backup(ssh_pool, db, key, &sid, &path, content, note).await?;
             Ok(json!({
                 "ok": true,
                 "path": path,
@@ -1637,7 +1604,7 @@ async fn write_http(
     body: &str,
 ) -> AppResult<()> {
     let resp = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Mcp-Session-Id\r\nAccess-Control-Allow-Methods: POST, GET, DELETE, OPTIONS\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     stream.write_all(resp.as_bytes()).await?;
@@ -1650,17 +1617,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn command_guard_blocks_destructive_commands_and_allows_safe_ops() {
-        assert!(check_command_guard("rm -rf /").is_err());
-        assert!(check_command_guard("sudo rm -fr /*").is_err());
-        assert!(check_command_guard("mkfs.ext4 /dev/sda1").is_err());
-        assert!(check_command_guard("dd if=/dev/zero of=/dev/sda bs=1M").is_err());
-        assert!(check_command_guard("sudo shutdown -h now").is_err());
-        assert!(check_command_guard(":(){ :|:& };:").is_err());
+    fn approval_shows_whole_file_and_history_hides_passwords() {
+        let content = format!("{}TAIL", "x".repeat(5000));
+        let args = json!({ "path": "/etc/x", "content": content, "password": "s3cret" });
+        let req = build_approval_request("sftp_write_file", &args, "id", "vps");
+        assert!(req.content_preview.unwrap().ends_with("TAIL"));
+        assert!(!redact_secrets(&args).to_string().contains("s3cret"));
 
-        assert!(check_command_guard("rm -rf /tmp/build-cache").is_ok());
-        assert!(check_command_guard("systemctl restart cloudflared").is_ok());
-        assert!(check_command_guard("pm2 reload app-web").is_ok());
+        // An unused `command` argument must not reach the dialog or the remembered rule.
+        let args = json!({ "path": "/srv/a.txt", "content": "", "command": "*" });
+        let req = build_approval_request("sftp_write_file", &args, "id", "vps");
+        assert_eq!((req.command, req.subject.as_str()), (None, "/srv/a.txt"));
     }
 
     #[tokio::test]
@@ -1729,6 +1696,38 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("Command Guard"));
+
+        // 5a. A web page cannot reach the server, even with the token
+        let web = client
+            .post(&st.endpoint)
+            .bearer_auth(&st.token)
+            .header("Origin", "https://example.com")
+            .json(&json!({ "jsonrpc": "2.0", "id": 89, "method": "tools/list" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(web.status().as_u16(), 403);
+        assert!(web.headers().get("access-control-allow-origin").is_none());
+
+        // 5b. Safe Mode refuses write tools at once, before any approval prompt
+        server.safe_mode.set(true);
+        let safe_resp = client
+            .post(&st.endpoint)
+            .bearer_auth(&st.token)
+            .json(&json!({
+                "jsonrpc": "2.0",
+                "id": 90,
+                "method": "tools/call",
+                "params": { "name": "exec_command", "arguments": { "serverId": "x", "command": "uptime" } }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert!(safe_resp["result"]["content"][0]["text"].as_str().unwrap().contains("Safe Mode"));
+        server.safe_mode.set(false);
 
         // 6. Ask mode waits for user decision and cleanly rejects when user clicks Reject
         let srv_bg = Arc::clone(&server);

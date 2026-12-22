@@ -746,6 +746,7 @@ export interface McpApprovalRequest {
   serverId: string;
   serverName: string;
   summary: string;
+  subject: string;
   command: string | null;
   path: string | null;
   contentPreview: string | null;
