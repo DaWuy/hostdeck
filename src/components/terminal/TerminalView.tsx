@@ -22,11 +22,24 @@ import {
   Unplug,
   CircleDot,
   FolderOpen,
+  Copy,
+  ClipboardPaste,
+  History,
+  CornerDownLeft,
+  BookmarkPlus,
 } from "lucide-react";
 import { useAppStore } from "../../stores/appStore";
 import { useT } from "../../lib/i18n";
 import { api } from "../../lib/api";
 import { extractErrorMessage } from "../../lib/format";
+import {
+  TerminalInputTracker,
+  appendTerminalHistory,
+  formatTerminalPaste,
+  loadTerminalHistory,
+  saveTerminalHistory,
+  type TerminalHistoryEntry,
+} from "../../lib/terminalHistory";
 import type { TerminalClosedEvent, TerminalDataEvent } from "../../lib/types";
 
 interface Props {
@@ -76,6 +89,22 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
   const broadcastRef = useRef(false);
   const tabsRef = useRef(terminalTabs);
   const [snippetsOpen, setSnippetsOpen] = useState(true);
+  const [rightRailTab, setRightRailTab] = useState<"snippets" | "history">("snippets");
+  const [historyEntries, setHistoryEntries] = useState<TerminalHistoryEntry[]>(() =>
+    loadTerminalHistory()
+  );
+  const [historyQuery, setHistoryQuery] = useState("");
+  const [historyScope, setHistoryScope] = useState<"server" | "all">("server");
+  const trackersRef = useRef<Map<string, TerminalInputTracker>>(new Map());
+  const serversRef = useRef(servers);
+  const historySearchRef = useRef<HTMLInputElement | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    sessionId: string;
+    hasSelection: boolean;
+  } | null>(null);
+
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
 
@@ -132,6 +161,95 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
   useEffect(() => {
     tabsRef.current = terminalTabs;
   }, [terminalTabs]);
+
+  useEffect(() => {
+    serversRef.current = servers;
+  }, [servers]);
+
+  useEffect(() => {
+    saveTerminalHistory(historyEntries);
+  }, [historyEntries]);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const dismiss = () => setContextMenu(null);
+    window.addEventListener("click", dismiss);
+    window.addEventListener("blur", dismiss);
+    return () => {
+      window.removeEventListener("click", dismiss);
+      window.removeEventListener("blur", dismiss);
+    };
+  }, [contextMenu]);
+
+  const recordHistoryForSession = (sessionId: string, command: string) => {
+    const tab = tabsRef.current.find((tb) => tb.sessionId === sessionId);
+    const serverId = tab?.serverId ?? "global";
+    const srv = serversRef.current.find((s) => s.id === serverId);
+    const serverName = srv?.name ?? tab?.title ?? "VPS";
+    setHistoryEntries((prev) => appendTerminalHistory(prev, command, serverId, serverName));
+  };
+
+  const writeRawToSession = (sessionId: string, payload: string) => {
+    if (broadcastRef.current) {
+      const openTabs = tabsRef.current.filter((tb) => !tb.closed);
+      for (const tb of openTabs) {
+        void api.terminalWrite(tb.sessionId, payload).catch(() => {});
+      }
+    } else {
+      void api.terminalWrite(sessionId, payload).catch(() => {});
+    }
+  };
+
+  const copySelectionFromSession = async (sessionId: string, silentIfEmpty = false) => {
+    const inst = instancesRef.current.get(sessionId);
+    if (!inst) return false;
+    const sel = inst.term.getSelection();
+    if (!sel) {
+      if (!silentIfEmpty) {
+        pushToast(
+          "info",
+          lang === "vi" ? "Hãy bôi đen nội dung trong terminal trước khi sao chép." : "Select text in the terminal first."
+        );
+      }
+      return false;
+    }
+    try {
+      await navigator.clipboard.writeText(sel);
+      inst.term.clearSelection();
+      pushToast("success", lang === "vi" ? "Đã sao chép vào bộ nhớ tạm." : "Copied to clipboard.");
+      return true;
+    } catch (err) {
+      pushToast("error", extractErrorMessage(err));
+      return false;
+    }
+  };
+
+  const pasteIntoSession = async (sessionId: string) => {
+    const inst = instancesRef.current.get(sessionId);
+    if (!inst) return;
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text) return;
+      const bracketed = Boolean(inst.term.modes?.bracketedPasteMode);
+      const payload = formatTerminalPaste(text, bracketed);
+      if (!payload) return;
+      writeRawToSession(sessionId, payload);
+      // Track pasted commands in local history as well
+      const tracker = trackersRef.current.get(sessionId) ?? new TerminalInputTracker();
+      trackersRef.current.set(sessionId, tracker);
+      for (const cmd of tracker.feed(text)) {
+        recordHistoryForSession(sessionId, cmd);
+      }
+      inst.term.focus();
+    } catch (err) {
+      pushToast(
+        "error",
+        lang === "vi"
+          ? `Không đọc được clipboard: ${extractErrorMessage(err)}`
+          : `Failed to read clipboard: ${extractErrorMessage(err)}`
+      );
+    }
+  };
 
   useEffect(() => {
     for (const inst of instancesRef.current.values()) {
@@ -227,15 +345,64 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
         pendingOutputRef.current.delete(tab.sessionId);
       }
 
-      term.onData((data) => {
-        if (broadcastRef.current) {
-          const openTabs = tabsRef.current.filter((t) => !t.closed);
-          for (const t of openTabs) {
-            void api.terminalWrite(t.sessionId, data).catch(() => {});
+      term.attachCustomKeyEventHandler((ev) => {
+        if (ev.type !== "keydown") return true;
+        const key = ev.key.toLowerCase();
+        const mod = ev.ctrlKey || ev.metaKey;
+
+        // Ctrl+Shift+C or Ctrl+Insert: always copy selection
+        if ((mod && ev.shiftKey && key === "c") || (ev.ctrlKey && ev.key === "Insert")) {
+          if (term.hasSelection()) {
+            void copySelectionFromSession(tab.sessionId, true);
           }
-        } else {
-          void api.terminalWrite(tab.sessionId, data).catch(() => {});
+          return false;
         }
+
+        // Ctrl+C / Cmd+C: copy if text is selected; otherwise pass SIGINT (^C) to shell
+        if (mod && !ev.shiftKey && !ev.altKey && key === "c") {
+          if (term.hasSelection()) {
+            void copySelectionFromSession(tab.sessionId, true);
+            return false;
+          }
+          return true;
+        }
+
+        // Ctrl+V / Ctrl+Shift+V / Cmd+V / Shift+Insert: paste cleanly from clipboard
+        if (
+          (mod && !ev.altKey && key === "v") ||
+          (ev.shiftKey && !ev.ctrlKey && ev.key === "Insert")
+        ) {
+          ev.preventDefault();
+          void pasteIntoSession(tab.sessionId);
+          return false;
+        }
+
+        // Ctrl+Shift+F: open terminal search
+        if (mod && ev.shiftKey && key === "f") {
+          ev.preventDefault();
+          setSearchOpen(true);
+          return false;
+        }
+
+        // Ctrl+Shift+H: open searchable Command History panel
+        if (mod && ev.shiftKey && key === "h") {
+          ev.preventDefault();
+          setSnippetsOpen(true);
+          setRightRailTab("history");
+          window.setTimeout(() => historySearchRef.current?.focus(), 40);
+          return false;
+        }
+
+        return true;
+      });
+
+      term.onData((data) => {
+        const tracker = trackersRef.current.get(tab.sessionId) ?? new TerminalInputTracker();
+        trackersRef.current.set(tab.sessionId, tracker);
+        for (const cmd of tracker.feed(data)) {
+          recordHistoryForSession(tab.sessionId, cmd);
+        }
+        writeRawToSession(tab.sessionId, data);
       });
 
       const observer = new ResizeObserver(() => {
@@ -270,6 +437,7 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
         inst.term.dispose();
         instancesRef.current.delete(id);
         containersRef.current.delete(id);
+        trackersRef.current.delete(id);
       }
     }
   }, [terminalTabs, appSettings.terminalFontSize]);
@@ -384,18 +552,27 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
     instancesRef.current.get(activeTerminalId)?.term.clear();
   };
 
-  const sendCommandToTerminal = async (command: string) => {
+  const sendCommandToTerminal = async (command: string, execute = true) => {
     if (!activeTerminalId) {
       pushToast("warning", lang === "vi" ? "Mở phiên Terminal trước." : "Open a terminal session first.");
       return;
     }
-    const payload = command.endsWith("\n") ? command : `${command}\n`;
+    const clean = command.replace(/[\r\n]+$/, "");
+    const payload = execute ? `${clean}\n` : clean;
     try {
       if (broadcastMode) {
         const openTabs = terminalTabs.filter((t) => !t.closed);
         await Promise.all(openTabs.map((t) => api.terminalWrite(t.sessionId, payload)));
       } else {
         await api.terminalWrite(activeTerminalId, payload);
+      }
+      if (execute) {
+        recordHistoryForSession(activeTerminalId, clean);
+      } else {
+        // Sync local input tracker with inserted command so pressing Enter records it cleanly
+        const tracker = trackersRef.current.get(activeTerminalId) ?? new TerminalInputTracker();
+        trackersRef.current.set(activeTerminalId, tracker);
+        tracker.feed(clean);
       }
       instancesRef.current.get(activeTerminalId)?.term.focus();
     } catch (err) {
@@ -548,6 +725,43 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
             >
               <Search className="w-3.5 h-3.5" />
               {t("term.search")}
+            </button>
+
+            <button
+              onClick={() => activeTerminalId && void copySelectionFromSession(activeTerminalId)}
+              disabled={!activeTerminalId}
+              className="px-2 py-1 rounded text-[11px] font-medium np-btn flex items-center gap-1 cursor-pointer disabled:opacity-40"
+              title={lang === "vi" ? "Sao chép vùng chọn (Ctrl+C / Ctrl+Shift+C)" : "Copy selection (Ctrl+C / Ctrl+Shift+C)"}
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span>{lang === "vi" ? "Chép" : "Copy"}</span>
+            </button>
+
+            <button
+              onClick={() => activeTerminalId && void pasteIntoSession(activeTerminalId)}
+              disabled={!activeTerminalId}
+              className="px-2 py-1 rounded text-[11px] font-medium np-btn flex items-center gap-1 cursor-pointer disabled:opacity-40"
+              title={lang === "vi" ? "Dán từ bộ nhớ tạm (Ctrl+V / Ctrl+Shift+V)" : "Paste from clipboard (Ctrl+V / Ctrl+Shift+V)"}
+            >
+              <ClipboardPaste className="w-3.5 h-3.5" />
+              <span>{lang === "vi" ? "Dán" : "Paste"}</span>
+            </button>
+
+            <button
+              onClick={() => {
+                setSnippetsOpen(true);
+                setRightRailTab("history");
+                window.setTimeout(() => historySearchRef.current?.focus(), 40);
+              }}
+              className={`px-2 py-1 rounded text-[11px] font-medium flex items-center gap-1 cursor-pointer transition ${
+                snippetsOpen && rightRailTab === "history"
+                  ? "bg-primary-light border border-primary/30 text-primary"
+                  : "np-btn"
+              }`}
+              title={lang === "vi" ? "Lịch sử lệnh đã chạy (Ctrl+Shift+H)" : "Command history (Ctrl+Shift+H)"}
+            >
+              <History className="w-3.5 h-3.5" />
+              <span>{lang === "vi" ? "Lịch sử" : "History"}</span>
             </button>
 
             <button
@@ -744,6 +958,17 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
                             ref={(el) => {
                               if (el) containersRef.current.set(tab.sessionId, el);
                             }}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              setActiveTerminalId(tab.sessionId);
+                              const inst = instancesRef.current.get(tab.sessionId);
+                              setContextMenu({
+                                x: Math.min(e.clientX, window.innerWidth - 210),
+                                y: Math.min(e.clientY, window.innerHeight - 210),
+                                sessionId: tab.sessionId,
+                                hasSelection: Boolean(inst?.term.hasSelection()),
+                              });
+                            }}
                             className="flex-1 min-h-0 w-full"
                           />
                         </div>
@@ -805,105 +1030,376 @@ export const TerminalView: React.FC<Props> = ({ visible }) => {
         </div>
       </div>
 
-      {/* Right Snippets Rail matching Screenshot 2 */}
+      {/* Right Snippets & Command History Rail */}
       {snippetsOpen && (
-        <aside className="w-60 shrink-0 bg-surface border-l border-border flex flex-col">
-          <div className="h-11 px-3.5 border-b border-border flex items-center justify-between">
-            <span className="text-xs font-semibold text-foreground">{t("term.snippets")}</span>
+        <aside className="w-64 shrink-0 bg-surface border-l border-border flex flex-col">
+          <div className="h-11 px-2.5 border-b border-border flex items-center justify-between gap-1">
+            <div className="flex items-center gap-1 bg-background/60 p-0.5 rounded-md border border-border">
+              <button
+                onClick={() => setRightRailTab("snippets")}
+                className={`px-2 py-1 rounded text-[11px] font-medium cursor-pointer transition ${
+                  rightRailTab === "snippets"
+                    ? "bg-secondary text-foreground"
+                    : "text-muted hover:text-foreground"
+                }`}
+              >
+                {t("term.snippets")}
+              </button>
+              <button
+                onClick={() => setRightRailTab("history")}
+                className={`px-2 py-1 rounded text-[11px] font-medium flex items-center gap-1 cursor-pointer transition ${
+                  rightRailTab === "history"
+                    ? "bg-secondary text-foreground"
+                    : "text-muted hover:text-foreground"
+                }`}
+              >
+                <span>{lang === "vi" ? "Lịch sử" : "History"}</span>
+                {historyEntries.length > 0 && (
+                  <span className="text-[10px] text-muted font-mono-code">
+                    {historyEntries.length}
+                  </span>
+                )}
+              </button>
+            </div>
             <button
               onClick={() => setSnippetsOpen(false)}
               className="p-1 rounded text-muted hover:text-foreground hover:bg-secondary cursor-pointer"
-              title="Collapse Snippets"
+              title="Collapse Panel"
             >
               <ChevronsRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-1.5">
-            {snippets.map((snip) => (
-              <div
-                key={snip.id}
-                onClick={() => void handleRunSnippet(snip.command)}
-                title={snip.command}
-                className="group px-3 py-2 rounded-md bg-surface-overlay hover:bg-secondary border border-[#252a38] flex items-center justify-between gap-2 cursor-pointer transition"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#5b647a] group-hover:bg-blue-400 shrink-0" />
-                  <span className="text-xs text-foreground truncate">{snip.name}</span>
-                </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void api.deleteSnippet(snip.id).then(refreshSnippets);
-                    }}
-                    className="opacity-0 group-hover:opacity-100 p-0.5 text-muted hover:text-danger cursor-pointer"
-                    title="Delete snippet"
+          {rightRailTab === "snippets" ? (
+            <>
+              <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-1.5">
+                {snippets.map((snip) => (
+                  <div
+                    key={snip.id}
+                    onClick={() => void handleRunSnippet(snip.command)}
+                    title={snip.command}
+                    className="group px-3 py-2 rounded-md bg-surface-overlay hover:bg-secondary border border-[#252a38] flex items-center justify-between gap-2 cursor-pointer transition"
                   >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                  <Play className="w-3 h-3 text-muted group-hover:text-foreground" />
-                </div>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#5b647a] group-hover:bg-blue-400 shrink-0" />
+                      <span className="text-xs text-foreground truncate">{snip.name}</span>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void api.deleteSnippet(snip.id).then(refreshSnippets);
+                        }}
+                        className="opacity-0 group-hover:opacity-100 p-0.5 text-muted hover:text-danger cursor-pointer"
+                        title="Delete snippet"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                      <Play className="w-3 h-3 text-muted group-hover:text-foreground" />
+                    </div>
+                  </div>
+                ))}
+
+                {addingSnippet && (
+                  <form
+                    onSubmit={(e) => void handleAddSnippet(e)}
+                    className="p-2.5 rounded-md bg-surface-overlay border border-border-strong space-y-2"
+                  >
+                    <input
+                      type="text"
+                      required
+                      value={newSnipName}
+                      onChange={(e) => setNewSnipName(e.target.value)}
+                      placeholder="Snippet name"
+                      className="w-full px-2 py-1.5 rounded np-input text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={newSnipCat}
+                      onChange={(e) => setNewSnipCat(e.target.value)}
+                      placeholder="Category"
+                      className="w-full px-2 py-1.5 rounded np-input text-xs"
+                    />
+                    <textarea
+                      required
+                      rows={2}
+                      value={newSnipCmd}
+                      onChange={(e) => setNewSnipCmd(e.target.value)}
+                      placeholder={lang === "vi" ? "Lệnh (hỗ trợ biến {{service}})" : "Command (supports {{var}})"}
+                      className="w-full px-2 py-1.5 rounded np-input font-mono-code text-[11px]"
+                    />
+                    <div className="flex justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setAddingSnippet(false)}
+                        className="px-2 py-1 rounded text-[11px] np-btn cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-2.5 py-1 rounded text-[11px] np-btn-primary cursor-pointer"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </form>
+                )}
               </div>
-            ))}
 
-            {addingSnippet && (
-              <form
-                onSubmit={(e) => void handleAddSnippet(e)}
-                className="p-2.5 rounded-md bg-surface-overlay border border-border-strong space-y-2"
-              >
-                <input
-                  type="text"
-                  required
-                  value={newSnipName}
-                  onChange={(e) => setNewSnipName(e.target.value)}
-                  placeholder="Snippet name"
-                  className="w-full px-2 py-1.5 rounded np-input text-xs"
-                />
-                <input
-                  type="text"
-                  value={newSnipCat}
-                  onChange={(e) => setNewSnipCat(e.target.value)}
-                  placeholder="Category"
-                  className="w-full px-2 py-1.5 rounded np-input text-xs"
-                />
-                <textarea
-                  required
-                  rows={2}
-                  value={newSnipCmd}
-                  onChange={(e) => setNewSnipCmd(e.target.value)}
-                  placeholder={lang === "vi" ? "Lệnh (hỗ trợ biến {{service}})" : "Command (supports {{var}})"}
-                  className="w-full px-2 py-1.5 rounded np-input font-mono-code text-[11px]"
-                />
-                <div className="flex justify-end gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setAddingSnippet(false)}
-                    className="px-2 py-1 rounded text-[11px] np-btn cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-2.5 py-1 rounded text-[11px] np-btn-primary cursor-pointer"
-                  >
-                    Save
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
+              <div className="p-2.5 border-t border-border">
+                <button
+                  onClick={() => setAddingSnippet((v) => !v)}
+                  className="w-full py-1.5 rounded-md np-btn text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  {t("term.newSnippet")}
+                </button>
+              </div>
+            </>
+          ) : (
+            (() => {
+              const activeTabServerId =
+                terminalTabs.find((tb) => tb.sessionId === activeTerminalId)?.serverId ??
+                selectedServerId;
+              const q = historyQuery.trim().toLowerCase();
+              const filteredHistory = historyEntries.filter((item) => {
+                if (
+                  historyScope === "server" &&
+                  activeTabServerId &&
+                  item.serverId !== activeTabServerId
+                ) {
+                  return false;
+                }
+                if (q && !item.command.toLowerCase().includes(q)) return false;
+                return true;
+              });
+              return (
+                <>
+                  <div className="p-2.5 border-b border-border space-y-2">
+                    <div className="relative">
+                      <Search className="w-3 h-3 text-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        ref={historySearchRef}
+                        type="text"
+                        value={historyQuery}
+                        onChange={(e) => setHistoryQuery(e.target.value)}
+                        placeholder={lang === "vi" ? "Tìm lệnh đã chạy..." : "Search command history..."}
+                        className="w-full pl-7 pr-2 py-1.5 rounded np-input text-[11px] font-mono-code"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-1 text-[11px]">
+                      <div className="flex items-center gap-1">
+                        <button
+                          onClick={() => setHistoryScope("server")}
+                          className={`px-2 py-0.5 rounded cursor-pointer ${
+                            historyScope === "server"
+                              ? "bg-primary-light text-primary font-medium"
+                              : "text-muted hover:text-foreground"
+                          }`}
+                        >
+                          {lang === "vi" ? "VPS này" : "This VPS"}
+                        </button>
+                        <button
+                          onClick={() => setHistoryScope("all")}
+                          className={`px-2 py-0.5 rounded cursor-pointer ${
+                            historyScope === "all"
+                              ? "bg-primary-light text-primary font-medium"
+                              : "text-muted hover:text-foreground"
+                          }`}
+                        >
+                          {lang === "vi" ? "Tất cả" : "All"}
+                        </button>
+                      </div>
+                      {filteredHistory.length > 0 && (
+                        <button
+                          onClick={() => {
+                            if (historyScope === "server" && activeTabServerId) {
+                              setHistoryEntries((prev) =>
+                                prev.filter((item) => item.serverId !== activeTabServerId)
+                              );
+                            } else {
+                              setHistoryEntries([]);
+                            }
+                          }}
+                          className="text-muted hover:text-danger cursor-pointer"
+                          title={lang === "vi" ? "Xóa lịch sử đang hiển thị" : "Clear shown history"}
+                        >
+                          {lang === "vi" ? "Xóa" : "Clear"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
 
-          <div className="p-2.5 border-t border-border">
-            <button
-              onClick={() => setAddingSnippet((v) => !v)}
-              className="w-full py-1.5 rounded-md np-btn text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              {t("term.newSnippet")}
-            </button>
-          </div>
+                  <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1.5">
+                    {filteredHistory.length === 0 ? (
+                      <div className="p-4 text-center text-[11px] text-muted leading-relaxed">
+                        {lang === "vi"
+                          ? "Chưa có lệnh nào được lưu. Gõ lệnh trong Terminal hoặc dùng phím ↑ / ↓ để gọi lại lệnh gần đây."
+                          : "No saved commands yet. Run commands in the terminal or press Up / Down arrows to recall previous commands."}
+                      </div>
+                    ) : (
+                      filteredHistory.map((item) => (
+                        <div
+                          key={item.id}
+                          className="group p-2 rounded-md bg-surface-overlay hover:bg-secondary border border-[#252a38] space-y-1.5 transition"
+                        >
+                          <div
+                            onClick={() => void sendCommandToTerminal(item.command, false)}
+                            title={
+                              lang === "vi"
+                                ? "Bấm để chèn vào dòng lệnh (chưa chạy ngay)"
+                                : "Click to insert into prompt without running"
+                            }
+                            className="font-mono-code text-[11px] text-foreground break-all line-clamp-2 cursor-pointer"
+                          >
+                            {item.command}
+                          </div>
+                          <div className="flex items-center justify-between gap-1 text-[10px] text-muted">
+                            <span className="truncate">
+                              {historyScope === "all" ? `${item.serverName} · ` : ""}
+                              {item.count > 1 ? `×${item.count}` : ""}
+                            </span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                onClick={() => void sendCommandToTerminal(item.command, false)}
+                                className="p-1 rounded hover:bg-background text-muted hover:text-foreground cursor-pointer"
+                                title={lang === "vi" ? "Chèn vào dòng lệnh để sửa" : "Insert into prompt"}
+                              >
+                                <CornerDownLeft className="w-3 h-3" />
+                              </button>
+                              <button
+                                onClick={() => void sendCommandToTerminal(item.command, true)}
+                                className="p-1 rounded hover:bg-background text-muted hover:text-primary cursor-pointer"
+                                title={lang === "vi" ? "Chạy lại ngay" : "Run again"}
+                              >
+                                <Play className="w-3 h-3" />
+                              </button>
+                              <button
+                                onClick={() => {
+                                  void navigator.clipboard
+                                    .writeText(item.command)
+                                    .then(() =>
+                                      pushToast(
+                                        "success",
+                                        lang === "vi" ? "Đã sao chép lệnh." : "Command copied."
+                                      )
+                                    )
+                                    .catch(() => {});
+                                }}
+                                className="p-1 rounded hover:bg-background text-muted hover:text-foreground cursor-pointer"
+                                title={lang === "vi" ? "Sao chép lệnh" : "Copy command"}
+                              >
+                                <Copy className="w-3 h-3" />
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setNewSnipName(item.command.slice(0, 32));
+                                  setNewSnipCmd(item.command);
+                                  setAddingSnippet(true);
+                                  setRightRailTab("snippets");
+                                }}
+                                className="p-1 rounded hover:bg-background text-muted hover:text-foreground cursor-pointer"
+                                title={lang === "vi" ? "Lưu thành Snippet" : "Save as snippet"}
+                              >
+                                <BookmarkPlus className="w-3 h-3" />
+                              </button>
+                              <button
+                                onClick={() =>
+                                  setHistoryEntries((prev) => prev.filter((x) => x.id !== item.id))
+                                }
+                                className="p-1 rounded hover:bg-background text-muted hover:text-danger cursor-pointer"
+                                title={lang === "vi" ? "Xóa khỏi lịch sử" : "Remove from history"}
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </>
+              );
+            })()
+          )}
         </aside>
+      )}
+
+      {/* Right-click Context Menu for Terminal Copy / Paste / History */}
+      {contextMenu && (
+        <div
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+          className="fixed z-50 w-48 rounded-lg border border-border-strong bg-surface p-1 shadow-modal text-xs"
+        >
+          <button
+            disabled={!contextMenu.hasSelection}
+            onClick={() => {
+              const sid = contextMenu.sessionId;
+              setContextMenu(null);
+              void copySelectionFromSession(sid);
+            }}
+            className="w-full px-2.5 py-1.5 rounded flex items-center justify-between hover:bg-secondary text-foreground disabled:opacity-40 cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <Copy className="w-3.5 h-3.5" />
+              {lang === "vi" ? "Sao chép" : "Copy"}
+            </span>
+            <span className="text-[10px] text-muted font-mono-code">Ctrl+C</span>
+          </button>
+          <button
+            onClick={() => {
+              const sid = contextMenu.sessionId;
+              setContextMenu(null);
+              void pasteIntoSession(sid);
+            }}
+            className="w-full px-2.5 py-1.5 rounded flex items-center justify-between hover:bg-secondary text-foreground cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <ClipboardPaste className="w-3.5 h-3.5" />
+              {lang === "vi" ? "Dán" : "Paste"}
+            </span>
+            <span className="text-[10px] text-muted font-mono-code">Ctrl+V</span>
+          </button>
+          <button
+            onClick={() => {
+              instancesRef.current.get(contextMenu.sessionId)?.term.selectAll();
+              setContextMenu(null);
+            }}
+            className="w-full px-2.5 py-1.5 rounded flex items-center justify-between hover:bg-secondary text-foreground cursor-pointer"
+          >
+            <span>{lang === "vi" ? "Chọn tất cả" : "Select All"}</span>
+          </button>
+          <div className="my-1 border-t border-border" />
+          <button
+            onClick={() => {
+              setContextMenu(null);
+              setSnippetsOpen(true);
+              setRightRailTab("history");
+              window.setTimeout(() => historySearchRef.current?.focus(), 40);
+            }}
+            className="w-full px-2.5 py-1.5 rounded flex items-center justify-between hover:bg-secondary text-foreground cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <History className="w-3.5 h-3.5" />
+              {lang === "vi" ? "Lịch sử lệnh" : "Command History"}
+            </span>
+            <span className="text-[10px] text-muted font-mono-code">Ctrl+⇧+H</span>
+          </button>
+          <button
+            onClick={() => {
+              instancesRef.current.get(contextMenu.sessionId)?.term.clear();
+              setContextMenu(null);
+            }}
+            className="w-full px-2.5 py-1.5 rounded flex items-center justify-between hover:bg-secondary text-foreground cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <Eraser className="w-3.5 h-3.5" />
+              {t("term.clear")}
+            </span>
+          </button>
+        </div>
       )}
 
       {/* Parameterized Snippet Variables Modal */}

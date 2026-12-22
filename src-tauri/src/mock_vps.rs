@@ -1692,6 +1692,179 @@ fn ok_status(id: u32) -> Status {
 
 // --- SSH Server Handler ---
 
+#[derive(Default)]
+struct MockLineEditor {
+    chars: Vec<char>,
+    cursor: usize,
+    history: Vec<String>,
+    history_idx: Option<usize>,
+    draft: String,
+    esc_buf: String,
+    in_esc: bool,
+}
+
+impl MockLineEditor {
+    fn line_string(&self) -> String {
+        self.chars.iter().collect()
+    }
+
+    fn set_line(&mut self, s: &str) {
+        self.chars = s.chars().collect();
+        self.cursor = self.chars.len();
+    }
+
+    fn render_line(&self, prompt: &str) -> String {
+        let line = self.line_string();
+        let tail = self.chars.len().saturating_sub(self.cursor);
+        let mut out = format!("\r{prompt}{line}\x1b[K");
+        if tail > 0 {
+            out.push_str(&format!("\x1b[{tail}D"));
+        }
+        out
+    }
+
+    fn record_command(&mut self, cmd: &str) {
+        let t = cmd.trim();
+        if t.is_empty() {
+            return;
+        }
+        if self.history.last().map(String::as_str) != Some(t) {
+            self.history.push(t.to_string());
+            if self.history.len() > 200 {
+                self.history.remove(0);
+            }
+        }
+        self.history_idx = None;
+        self.draft.clear();
+    }
+
+    fn navigate_up(&mut self, prompt: &str) -> String {
+        if self.history.is_empty() {
+            return String::new();
+        }
+        let next = match self.history_idx {
+            None => {
+                self.draft = self.line_string();
+                self.history.len() - 1
+            }
+            Some(0) => 0,
+            Some(i) => i - 1,
+        };
+        self.history_idx = Some(next);
+        let cmd = self.history[next].clone();
+        self.set_line(&cmd);
+        self.render_line(prompt)
+    }
+
+    fn navigate_down(&mut self, prompt: &str) -> String {
+        let Some(cur) = self.history_idx else {
+            return String::new();
+        };
+        if cur + 1 < self.history.len() {
+            let next = cur + 1;
+            self.history_idx = Some(next);
+            let cmd = self.history[next].clone();
+            self.set_line(&cmd);
+        } else {
+            self.history_idx = None;
+            let draft = std::mem::take(&mut self.draft);
+            self.set_line(&draft);
+        }
+        self.render_line(prompt)
+    }
+
+    /// Consumes an escape sequence after `\x1b`. Returns `(finished, terminal_output)`.
+    fn push_esc_char(&mut self, ch: char, prompt: &str) -> (bool, String) {
+        self.esc_buf.push(ch);
+        // CSI sequence: `[...<final byte 0x40..=0x7E>`
+        if self.esc_buf.starts_with('[') {
+            if self.esc_buf.len() > 1 && ('@'..='~').contains(&ch) {
+                let seq = std::mem::take(&mut self.esc_buf);
+                self.in_esc = false;
+                let out = match seq.as_str() {
+                    "[A" => self.navigate_up(prompt),
+                    "[B" => self.navigate_down(prompt),
+                    "[D" => {
+                        if self.cursor > 0 {
+                            self.cursor -= 1;
+                            "\x1b[D".to_string()
+                        } else {
+                            String::new()
+                        }
+                    }
+                    "[C" => {
+                        if self.cursor < self.chars.len() {
+                            self.cursor += 1;
+                            "\x1b[C".to_string()
+                        } else {
+                            String::new()
+                        }
+                    }
+                    "[H" | "[1~" => {
+                        self.cursor = 0;
+                        self.render_line(prompt)
+                    }
+                    "[F" | "[4~" => {
+                        self.cursor = self.chars.len();
+                        self.render_line(prompt)
+                    }
+                    "[3~" => {
+                        if self.cursor < self.chars.len() {
+                            self.chars.remove(self.cursor);
+                            self.render_line(prompt)
+                        } else {
+                            String::new()
+                        }
+                    }
+                    // Ignore bracketed paste markers `[200~` / `[201~` and other CSI sequences cleanly
+                    _ => String::new(),
+                };
+                return (true, out);
+            }
+            if self.esc_buf.len() > 16 {
+                self.esc_buf.clear();
+                self.in_esc = false;
+                return (true, String::new());
+            }
+            return (false, String::new());
+        }
+        // SS3 sequence: `OA`, `OB`, `OC`, `OD`, `OH`, `OF`
+        if self.esc_buf.starts_with('O') {
+            if self.esc_buf.len() == 2 {
+                let seq = std::mem::take(&mut self.esc_buf);
+                self.in_esc = false;
+                let out = match seq.as_str() {
+                    "OA" => self.navigate_up(prompt),
+                    "OB" => self.navigate_down(prompt),
+                    "OD" if self.cursor > 0 => {
+                        self.cursor -= 1;
+                        "\x1b[D".to_string()
+                    }
+                    "OC" if self.cursor < self.chars.len() => {
+                        self.cursor += 1;
+                        "\x1b[C".to_string()
+                    }
+                    "OH" => {
+                        self.cursor = 0;
+                        self.render_line(prompt)
+                    }
+                    "OF" => {
+                        self.cursor = self.chars.len();
+                        self.render_line(prompt)
+                    }
+                    _ => String::new(),
+                };
+                return (true, out);
+            }
+            return (false, String::new());
+        }
+        // Unknown short escape sequence
+        self.esc_buf.clear();
+        self.in_esc = false;
+        (true, String::new())
+    }
+}
+
 struct MockSshServer {
     state: MockVpsState,
     password: String,
@@ -1706,7 +1879,7 @@ impl server::Server for MockSshServer {
             password: self.password.clone(),
             channels: HashMap::new(),
             sftp_channels: HashSet::new(),
-            line_buffers: HashMap::new(),
+            editors: HashMap::new(),
             cwds: HashMap::new(),
         }
     }
@@ -1717,7 +1890,7 @@ struct MockSshSessionHandler {
     password: String,
     channels: HashMap<ChannelId, Channel<Msg>>,
     sftp_channels: HashSet<ChannelId>,
-    line_buffers: HashMap<ChannelId, String>,
+    editors: HashMap<ChannelId, MockLineEditor>,
     cwds: HashMap<ChannelId, String>,
 }
 
@@ -1759,7 +1932,7 @@ impl server::Handler for MockSshSessionHandler {
     ) -> Result<(), Self::Error> {
         let id = channel.id();
         self.channels.insert(id, channel);
-        self.line_buffers.insert(id, String::new());
+        self.editors.insert(id, MockLineEditor::default());
         self.cwds.insert(id, "/root".to_string());
         reply.accept().await;
         Ok(())
@@ -1857,16 +2030,44 @@ impl server::Handler for MockSshSessionHandler {
             return Ok(());
         }
         let input = String::from_utf8_lossy(data);
-        for ch in input.chars() {
+        let mut chars_iter = input.chars().peekable();
+        while let Some(ch) = chars_iter.next() {
+            let prompt = {
+                let cwd = self.cwds.get(&channel).map(String::as_str).unwrap_or("/root");
+                Self::prompt(cwd)
+            };
+            let editor = self.editors.entry(channel).or_default();
+
+            if editor.in_esc {
+                let (_, out) = editor.push_esc_char(ch, &prompt);
+                if !out.is_empty() {
+                    session.data(channel, out.into_bytes())?;
+                }
+                continue;
+            }
+
             match ch {
+                '\x1b' => {
+                    editor.in_esc = true;
+                    editor.esc_buf.clear();
+                }
                 '\r' | '\n' => {
-                    let cmd = self
-                        .line_buffers
-                        .get_mut(&channel)
-                        .map(std::mem::take)
-                        .unwrap_or_default();
+                    // Collapse CRLF from pasted multi-line blocks into a single submit
+                    if ch == '\r' && chars_iter.peek() == Some(&'\n') {
+                        chars_iter.next();
+                    }
+                    let cmd = editor.line_string();
+                    editor.chars.clear();
+                    editor.cursor = 0;
+                    editor.history_idx = None;
+                    editor.draft.clear();
+                    let trimmed = cmd.trim().to_string();
+                    if !trimmed.is_empty() {
+                        editor.record_command(&trimmed);
+                    }
+                    let history_snapshot = editor.history.clone();
+
                     session.data(channel, b"\r\n".to_vec())?;
-                    let trimmed = cmd.trim();
                     if trimmed == "exit" || trimmed == "logout" {
                         session.data(channel, b"logout\r\n".to_vec())?;
                         session.exit_status_request(channel, 0)?;
@@ -1875,12 +2076,20 @@ impl server::Handler for MockSshSessionHandler {
                         return Ok(());
                     } else if trimmed == "clear" {
                         session.data(channel, b"\x1b[2J\x1b[H".to_vec())?;
+                    } else if trimmed == "history" {
+                        let mut listing = String::new();
+                        for (idx, item) in history_snapshot.iter().enumerate() {
+                            listing.push_str(&format!("{:>5}  {item}\r\n", idx + 1));
+                        }
+                        if !listing.is_empty() {
+                            session.data(channel, listing.into_bytes())?;
+                        }
                     } else if !trimmed.is_empty() {
                         let cwd = self
                             .cwds
                             .entry(channel)
                             .or_insert_with(|| "/root".to_string());
-                        let (out, _) = self.state.execute_shell_cmd(trimmed, cwd);
+                        let (out, _) = self.state.execute_shell_cmd(&trimmed, cwd);
                         if !out.is_empty() {
                             let crlf = out.replace('\n', "\r\n");
                             session.data(channel, crlf.into_bytes())?;
@@ -1890,26 +2099,58 @@ impl server::Handler for MockSshSessionHandler {
                     session.data(channel, Self::prompt(cwd).into_bytes())?;
                 }
                 '\x7f' | '\x08' => {
-                    if let Some(buf) = self.line_buffers.get_mut(&channel) {
-                        if buf.pop().is_some() {
-                            session.data(channel, b"\x08 \x08".to_vec())?;
-                        }
+                    if editor.cursor > 0 {
+                        editor.cursor -= 1;
+                        editor.chars.remove(editor.cursor);
+                        let rendered = editor.render_line(&prompt);
+                        session.data(channel, rendered.into_bytes())?;
                     }
+                }
+                '\x01' => {
+                    // Ctrl+A: beginning of line
+                    editor.cursor = 0;
+                    let rendered = editor.render_line(&prompt);
+                    session.data(channel, rendered.into_bytes())?;
+                }
+                '\x05' => {
+                    // Ctrl+E: end of line
+                    editor.cursor = editor.chars.len();
+                    let rendered = editor.render_line(&prompt);
+                    session.data(channel, rendered.into_bytes())?;
+                }
+                '\x15' => {
+                    // Ctrl+U: clear current line
+                    editor.chars.clear();
+                    editor.cursor = 0;
+                    let rendered = editor.render_line(&prompt);
+                    session.data(channel, rendered.into_bytes())?;
+                }
+                '\x0c' => {
+                    // Ctrl+L: clear screen and redraw prompt + buffer
+                    let rendered = format!("\x1b[2J\x1b[H{}", editor.render_line(&prompt));
+                    session.data(channel, rendered.into_bytes())?;
                 }
                 '\x03' => {
                     // Ctrl+C
-                    if let Some(buf) = self.line_buffers.get_mut(&channel) {
-                        buf.clear();
-                    }
-                    let cwd = self.cwds.get(&channel).map(String::as_str).unwrap_or("/root");
-                    let msg = format!("^C\r\n{}", Self::prompt(cwd));
+                    editor.chars.clear();
+                    editor.cursor = 0;
+                    editor.history_idx = None;
+                    editor.draft.clear();
+                    let msg = format!("^C\r\n{prompt}");
                     session.data(channel, msg.into_bytes())?;
                 }
                 c if !c.is_control() => {
-                    self.line_buffers.entry(channel).or_default().push(c);
-                    let mut b = [0u8; 4];
-                    let s = c.encode_utf8(&mut b);
-                    session.data(channel, s.as_bytes().to_vec())?;
+                    let at_end = editor.cursor == editor.chars.len();
+                    editor.chars.insert(editor.cursor, c);
+                    editor.cursor += 1;
+                    if at_end {
+                        let mut b = [0u8; 4];
+                        let s = c.encode_utf8(&mut b);
+                        session.data(channel, s.as_bytes().to_vec())?;
+                    } else {
+                        let rendered = editor.render_line(&prompt);
+                        session.data(channel, rendered.into_bytes())?;
+                    }
                 }
                 _ => {}
             }
@@ -2030,5 +2271,54 @@ impl DemoVpsManager {
             return running.server_id;
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mock_line_editor_navigates_history_with_up_down_and_preserves_draft() {
+        let mut ed = MockLineEditor::default();
+        ed.record_command("ls -la");
+        ed.record_command("docker ps");
+        ed.set_line("cat /etc/");
+
+        // Up -> "docker ps" (draft saved)
+        ed.in_esc = true;
+        ed.push_esc_char('[', "# ");
+        let (done, _) = ed.push_esc_char('A', "# ");
+        assert!(done);
+        assert_eq!(ed.line_string(), "docker ps");
+
+        // Up -> "ls -la"
+        ed.in_esc = true;
+        ed.push_esc_char('[', "# ");
+        ed.push_esc_char('A', "# ");
+        assert_eq!(ed.line_string(), "ls -la");
+
+        // Down -> "docker ps"
+        ed.in_esc = true;
+        ed.push_esc_char('[', "# ");
+        ed.push_esc_char('B', "# ");
+        assert_eq!(ed.line_string(), "docker ps");
+
+        // Down -> restores unsent draft
+        ed.in_esc = true;
+        ed.push_esc_char('[', "# ");
+        ed.push_esc_char('B', "# ");
+        assert_eq!(ed.line_string(), "cat /etc/");
+    }
+
+    #[test]
+    fn mock_line_editor_ignores_bracketed_paste_markers() {
+        let mut ed = MockLineEditor::default();
+        ed.in_esc = true;
+        for ch in ['[', '2', '0', '0', '~'] {
+            ed.push_esc_char(ch, "# ");
+        }
+        assert!(!ed.in_esc);
+        assert_eq!(ed.line_string(), "");
     }
 }
