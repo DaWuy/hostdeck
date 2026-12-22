@@ -1,7 +1,7 @@
 {
   "name": "hostdeck",
   "private": true,
-  "version": "1.2.4",
+  "version": "1.2.5",
   "description": "Hostdeck - Linux VPS manager",
   "type": "module",
   "scripts": {
