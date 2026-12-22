@@ -17,6 +17,11 @@ pub fn validate_executable(executable: Option<&str>) -> AppResult<&str> {
         .map(str::trim)
         .filter(|p| !p.is_empty())
         .unwrap_or("cloudflared");
+    if exe.starts_with(['/', '\\']) && exe[1..].starts_with(['/', '\\']) {
+        return Err(AppError::InvalidInput(
+            "Cloudflared must be on this computer, not on a network share.".into(),
+        ));
+    }
     let basename = exe
         .rsplit(['/', '\\'])
         .next()

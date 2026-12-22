@@ -36,7 +36,8 @@ fn cloudflare_settings_survive_create_edit_and_vault_transfer() {
     restored.import_vault_payload(&payload, &key).unwrap();
     let restored_server = restored.get_server_secrets(&id).unwrap();
     assert!(restored_server.cloudflare_tunnel);
-    assert_eq!(restored_server.cloudflared_path, input.cloudflared_path);
+    // The path names a program to run, so it is never taken from an imported file.
+    assert_eq!(restored_server.cloudflared_path, None);
 
     input.id = Some(id.clone());
     input.cloudflare_tunnel = false;

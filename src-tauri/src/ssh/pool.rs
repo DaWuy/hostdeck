@@ -420,8 +420,20 @@ impl SshPool {
                         .get_server_secrets(jump_id)
                         .map_err(EstablishError::Other)?;
                     let (jump_handle, _) = self
-                        .establish_session(db, master_key, &jump_secrets, true, depth + 1)
-                        .await?;
+                        .establish_session(db, master_key, &jump_secrets, false, depth + 1)
+                        .await
+                        .map_err(|e| match e {
+                            // Reported as text: the trust prompt would show and save this
+                            // fingerprint as if it belonged to the target server.
+                            EstablishError::HostKeyUnknown(fp)
+                            | EstablishError::HostKeyMismatch { presented: fp, .. } => {
+                                EstablishError::Other(AppError::HostKeyUntrusted(format!(
+                                    "Jump host \"{}\" presented an unverified key ({fp}). Connect to it directly once to check and save its key.",
+                                    jump_secrets.name
+                                )))
+                            }
+                            other => other,
+                        })?;
                     let channel = jump_handle
                         .channel_open_direct_tcpip(
                             secrets.host.clone(),
@@ -641,6 +653,9 @@ async fn authenticate_with_pem(
         .map_err(|e| AppError::Ssh(format!("Public key authentication error: {e}")))
 }
 
+/// Reported for a command ended by a signal, which has no exit status of its own.
+const SIGNAL_EXIT_CODE: u32 = 255;
+
 pub async fn exec_on_handle(
     handle: &mut Handle<NodePilotClientHandler>,
     command: &str,
@@ -658,7 +673,7 @@ pub async fn exec_on_handle(
 
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
-    let mut exit_code: u32 = 0;
+    let mut exit_code: Option<u32> = None;
 
     let read_future = async {
         while let Some(msg) = channel.wait().await {
@@ -670,9 +685,14 @@ pub async fn exec_on_handle(
                     }
                 }
                 ChannelMsg::ExitStatus { exit_status } => {
-                    exit_code = exit_status;
+                    exit_code = Some(exit_status);
                 }
-                ChannelMsg::Eof | ChannelMsg::Close => break,
+                ChannelMsg::ExitSignal { signal_name, .. } => {
+                    stderr.extend_from_slice(format!("Killed by signal {signal_name:?}\n").as_bytes());
+                    exit_code = Some(SIGNAL_EXIT_CODE);
+                }
+                // Not on Eof: the exit status may legally arrive after it.
+                ChannelMsg::Close => break,
                 _ => {}
             }
         }
@@ -681,6 +701,9 @@ pub async fn exec_on_handle(
     tokio::time::timeout(Duration::from_secs(timeout_secs), read_future)
         .await
         .map_err(|_| AppError::Ssh(format!("Command timed out after {timeout_secs}s")))?;
+    let exit_code = exit_code.ok_or_else(|| {
+        AppError::Ssh("Connection closed before the command reported its exit status.".into())
+    })?;
 
     Ok(ExecCommandOutput {
         stdout: String::from_utf8_lossy(&stdout).to_string(),

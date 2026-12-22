@@ -41,6 +41,7 @@ import { EnvTableEditor, FolderSyncModal, RemoteGrepModal } from "./FilePowerMod
 import { useAppStore } from "../../stores/appStore";
 import { useT } from "../../lib/i18n";
 import { api } from "../../lib/api";
+import { toLocalFileName } from "../../lib/localFileName";
 import {
   extractErrorMessage,
   formatBytes,
@@ -336,10 +337,10 @@ export const FileManagerView: React.FC = () => {
       let destLocal: string | null = null;
       if (directLocalDir) {
         const sep = directLocalDir.includes("\\") ? "\\" : "/";
-        destLocal = `${directLocalDir.replace(/[\\/]$/, "")}${sep}${entry.name}`;
+        destLocal = `${directLocalDir.replace(/[\\/]$/, "")}${sep}${toLocalFileName(entry.name)}`;
       } else {
         destLocal = await saveFileDialog({
-          defaultPath: entry.name,
+          defaultPath: toLocalFileName(entry.name),
           title: lang === "vi" ? "Lưu tệp về máy" : "Save file",
         });
       }
@@ -774,7 +775,7 @@ export const FileManagerView: React.FC = () => {
         lang === "vi"
           ? `Xóa ${entry.isDir ? "thư mục" : "tệp"} "${entry.name}"?`
           : `Delete "${entry.name}"?`,
-      message: entry.isDir
+      message: entry.isDir && !entry.isSymlink
         ? lang === "vi"
           ? `Toàn bộ nội dung bên trong ${entry.path} sẽ bị xóa vĩnh viễn.`
           : `All contents inside ${entry.path} will be permanently deleted.`
@@ -785,7 +786,7 @@ export const FileManagerView: React.FC = () => {
     if (!ok) return;
 
     try {
-      await api.sftpDelete(server.id, entry.path, entry.isDir);
+      await api.sftpDelete(server.id, entry.path);
       await loadRemote(remotePath);
       pushToast("success", lang === "vi" ? `Đã xóa ${entry.name}.` : `Deleted ${entry.name}.`);
     } catch (err) {

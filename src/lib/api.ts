@@ -127,6 +127,8 @@ export const api = {
     invoke<ServerMetrics>("collect_server_metrics", { serverId }),
   getMetricHistory: (serverId: string, limit = 60) =>
     invoke<MetricHistoryPoint[]>("get_metric_history", { serverId, limit }),
+  safeModeSet: (enabled: boolean) => invoke<void>("safe_mode_set", { enabled }),
+
   execQuickCommand: (serverId: string, command: string) =>
     invoke<{ stdout: string; stderr: string; exitCode: number }>(
       "exec_quick_command",
@@ -166,8 +168,8 @@ export const api = {
     invoke<void>("sftp_mkdir", { serverId, path }),
   sftpRename: (serverId: string, oldPath: string, newPath: string) =>
     invoke<void>("sftp_rename", { serverId, oldPath, newPath }),
-  sftpDelete: (serverId: string, path: string, isDir: boolean) =>
-    invoke<void>("sftp_delete", { serverId, path, isDir }),
+  sftpDelete: (serverId: string, path: string) =>
+    invoke<void>("sftp_delete", { serverId, path }),
   sftpChmod: (serverId: string, path: string, modeOctal: string) =>
     invoke<void>("sftp_chmod", { serverId, path, modeOctal }),
   sftpUploadFile: (serverId: string, localPath: string, remotePath: string) =>

@@ -78,7 +78,21 @@ pub async fn save_cron_jobs(
     server_id: &str,
     jobs: &[CronJob],
 ) -> AppResult<Vec<CronJob>> {
-    let mut content = String::from("# Managed by NodePilot\n");
+    let current = pool.exec_command(server_id, "crontab -l", 10).await?;
+    let reason = current.stderr.to_lowercase();
+    let has_none = ["no crontab", "no such file", "can't open"].iter().any(|m| reason.contains(m));
+    if current.exit_code != 0 && !has_none {
+        return Err(AppError::Ssh(format!(
+            "Cannot read the current crontab, nothing was saved: {}",
+            current.stderr.trim()
+        )));
+    }
+
+    let mut content = format!("{CRONTAB_HEADER}\n");
+    for line in unmanaged_crontab_lines(&current.stdout) {
+        content.push_str(line);
+        content.push('\n');
+    }
     for job in jobs {
         let sched = job.schedule.trim();
         let cmd = job.command.trim();
@@ -273,6 +287,21 @@ pub async fn create_swapfile(
 
 // --- Parsers ---
 
+const CRONTAB_HEADER: &str = "# Managed by NodePilot";
+
+/// Lines the job list cannot show (`PATH=`, `MAILTO=`, plain comments) and must not lose.
+fn unmanaged_crontab_lines(raw: &str) -> Vec<&str> {
+    raw.lines()
+        .map(str::trim)
+        .filter(|l| {
+            !l.is_empty()
+                && *l != CRONTAB_HEADER
+                && !l.starts_with("# np:")
+                && parse_crontab(l).is_empty()
+        })
+        .collect()
+}
+
 pub fn parse_crontab(raw: &str) -> Vec<CronJob> {
     let mut jobs = Vec::new();
     let mut pending_comment = String::new();
@@ -327,13 +356,18 @@ fn split_cron_line(line: &str) -> Option<(String, String)> {
         }
         return Some((sched, cmd));
     }
-    let parts: Vec<&str> = line.split_whitespace().collect();
-    if parts.len() < 6 {
+    // Only the schedule is normalized: spacing inside the command can be significant.
+    let mut rest = line.trim();
+    let mut fields = Vec::with_capacity(5);
+    for _ in 0..5 {
+        let (field, tail) = rest.split_once(char::is_whitespace)?;
+        fields.push(field);
+        rest = tail.trim_start();
+    }
+    if rest.is_empty() {
         return None;
     }
-    let sched = parts[..5].join(" ");
-    let cmd = parts[5..].join(" ");
-    Some((sched, cmd))
+    Some((fields.join(" "), rest.to_string()))
 }
 
 pub fn parse_package_status(raw: &str) -> PackageStatus {
@@ -497,5 +531,20 @@ pub fn parse_maintenance_info(raw: &str) -> SystemMaintenanceInfo {
         swap_used_mb,
         swap_files,
         reboot_required,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crontab_lines_outside_the_job_list_are_kept() {
+        let raw = "# Managed by NodePilot\nMAILTO=ops\n# my note\n# np: Backup\n*/5  * * * * echo \"a  b\"\n#disabled# @daily /x\n";
+        assert_eq!(unmanaged_crontab_lines(raw), ["MAILTO=ops", "# my note"]);
+        let jobs = parse_crontab(raw);
+        assert_eq!(jobs.len(), 2);
+        assert_eq!(jobs[0].schedule, "*/5 * * * *");
+        assert_eq!(jobs[0].command, "echo \"a  b\"");
     }
 }

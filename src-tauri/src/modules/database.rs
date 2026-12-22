@@ -173,6 +173,23 @@ fn quote_ident(name: &str, engine: &str) -> String {
     }
 }
 
+/// Statements that write data, plus words that reach files or hide identifiers.
+const FORBIDDEN_SQL_WORDS: &[&str] = &[
+    "INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "TRUNCATE", "CREATE", "REPLACE", "GRANT",
+    "REVOKE", "EXEC", "EXECUTE", "CALL", "COPY", "VACUUM", "MERGE", "INTO", "OUTFILE", "DUMPFILE",
+    "UESCAPE", "DELIMITER", "TS_STAT", "TS_REWRITE", "XPATH_TABLE", "LOAD_FILE", "SYS_EXEC", "SYS_EVAL", "LOWRITE", "SETVAL", "NEXTVAL", "SET_CONFIG",
+    "PG_STAT_FILE", "PG_TERMINATE_BACKEND", "PG_CANCEL_BACKEND", "PG_RELOAD_CONF",
+    "PG_ROTATE_LOGFILE", "PG_PROMOTE", "PG_SWITCH_WAL",
+];
+
+/// PostgreSQL functions callable from a plain SELECT that administer the server, touch files,
+/// or run a query given as text (which could hide any of the other names).
+const FORBIDDEN_SQL_PREFIXES: &[&str] = &[
+    "PG_READ_", "PG_LS_", "PG_FILE_", "PG_CREATE_", "PG_DROP_", "PG_REPLICATION_", "PG_LOGICAL_",
+    "PG_STAT_RESET", "PG_WAL_REPLAY_", "PG_ADVISORY_", "LO_", "DBLINK", "CROSSTAB",
+    "QUERY_TO_", "CURSOR_TO_",
+];
+
 /// Strictly validates that a SQL statement is read-only (for MCP `db_query_readonly` and Safe Mode).
 pub fn validate_readonly_sql(sql: &str) -> AppResult<()> {
     let trimmed = sql.trim();
@@ -199,31 +216,47 @@ pub fn validate_readonly_sql(sql: &str) -> AppResult<()> {
         ));
     }
 
-    let forbidden = [
-        "INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "TRUNCATE", "CREATE", "REPLACE",
-        "GRANT", "REVOKE", "EXEC", "CALL", "INTO OUTFILE", "LOAD_FILE", "COPY ", "VACUUM",
-    ];
-    let padded = format!(
-        " {} ",
-        upper
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { ' ' })
-            .collect::<String>()
-    );
-    for kw in forbidden {
-        if kw.contains(' ') {
-            if upper.contains(kw) {
-                return Err(AppError::InvalidInput(format!(
-                    "Forbidden SQL keyword in read-only mode: {kw}"
-                )));
-            }
-        } else if padded.contains(&format!(" {kw} ")) {
+    // The mysql/mariadb client runs `\\!` (shell) and `\\T` (tee) itself, even inside `-e`.
+    if body.contains('\\') {
+        return Err(AppError::InvalidInput(
+            "Backslashes are not allowed in read-only mode.".into(),
+        ));
+    }
+    // MySQL executes the body of `/*! ... */` comments.
+    if body.contains("/*!") || upper.contains("/*M!") {
+        return Err(AppError::InvalidInput(
+            "Executable comments are not allowed in read-only mode.".into(),
+        ));
+    }
+
+    let words = upper
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty());
+    for word in words {
+        if FORBIDDEN_SQL_WORDS.contains(&word)
+            || FORBIDDEN_SQL_PREFIXES.iter().any(|p| word.starts_with(p))
+        {
             return Err(AppError::InvalidInput(format!(
-                "Forbidden SQL keyword in read-only mode: {kw}"
+                "Forbidden SQL keyword in read-only mode: {word}"
             )));
         }
     }
     Ok(())
+}
+
+/// The mysql client runs its own commands (`system`, `source`) when they start a line.
+fn single_line(sql: &str) -> String {
+    sql.replace(|c: char| c.is_control(), " ")
+}
+
+/// A database name is passed to the client as an argument, so it must not turn into an option
+/// (`--tee=...`) or a libpq connection string (`host=... options=...`).
+fn validate_database_name(name: &str) -> AppResult<&str> {
+    let t = name.trim();
+    if t.starts_with('-') || t.contains('=') || t.contains("://") || t.chars().any(char::is_control) {
+        return Err(AppError::InvalidInput(format!("Unsafe database name: {t}")));
+    }
+    Ok(t)
 }
 
 fn wrap_docker(spec: &DbConnSpec, inner_cmd: &str) -> AppResult<String> {
@@ -240,7 +273,7 @@ fn wrap_docker(spec: &DbConnSpec, inner_cmd: &str) -> AppResult<String> {
     }
 }
 
-fn build_mysql_cmd(spec: &DbConnSpec, sql: &str, with_headers: bool) -> AppResult<String> {
+fn build_mysql_cmd(spec: &DbConnSpec, sql: &str, with_headers: bool, readonly: bool) -> AppResult<String> {
     let host = if spec.host.trim().is_empty() {
         "127.0.0.1"
     } else {
@@ -268,15 +301,19 @@ fn build_mysql_cmd(spec: &DbConnSpec, sql: &str, with_headers: bool) -> AppResul
         "-u".into(),
         shell_quote(user),
     ];
-    if !spec.database.trim().is_empty() {
-        parts.push(shell_quote(spec.database.trim()));
+    if readonly {
+        parts.push("--init-command='SET SESSION TRANSACTION READ ONLY'".into());
+    }
+    let db = validate_database_name(&spec.database)?;
+    if !db.is_empty() {
+        parts.push(shell_quote(db));
     }
     parts.push("-e".into());
     parts.push(shell_quote(sql));
     wrap_docker(spec, &parts.join(" "))
 }
 
-fn build_postgres_cmd(spec: &DbConnSpec, sql: &str, with_headers: bool) -> AppResult<String> {
+fn build_postgres_cmd(spec: &DbConnSpec, sql: &str, with_headers: bool, readonly: bool) -> AppResult<String> {
     let host = if spec.host.trim().is_empty() {
         "127.0.0.1"
     } else {
@@ -288,10 +325,9 @@ fn build_postgres_cmd(spec: &DbConnSpec, sql: &str, with_headers: bool) -> AppRe
     } else {
         spec.username.trim()
     };
-    let db = if spec.database.trim().is_empty() {
-        "postgres"
-    } else {
-        spec.database.trim()
+    let db = match validate_database_name(&spec.database)? {
+        "" => "postgres",
+        name => name,
     };
     let mut parts = vec![
         "PGPASSWORD=".to_string() + &shell_quote(&spec.password),
@@ -306,12 +342,15 @@ fn build_postgres_cmd(spec: &DbConnSpec, sql: &str, with_headers: bool) -> AppRe
         shell_quote(db),
         "-A".into(),
         "-F".into(),
-        "'\\t'".into(),
+        "\"$(printf '\\t')\"".into(),
         "-P".into(),
         "footer=off".into(),
         "-P".into(),
         "null=NULL".into(),
     ];
+    if readonly {
+        parts.insert(0, "PGOPTIONS='-c default_transaction_read_only=on'".into());
+    }
     if !with_headers {
         parts.push("-t".into());
     }
@@ -347,9 +386,23 @@ async fn exec_sql_raw(
     with_headers: bool,
     timeout_secs: u64,
 ) -> AppResult<String> {
+    exec_sql(pool, server_id, spec, sql, with_headers, timeout_secs, false).await
+}
+
+/// `readonly` also asks the database server itself to refuse writes for this session.
+async fn exec_sql(
+    pool: &SshPool,
+    server_id: &str,
+    spec: &DbConnSpec,
+    sql: &str,
+    with_headers: bool,
+    timeout_secs: u64,
+    readonly: bool,
+) -> AppResult<String> {
+    let sql = &if readonly { single_line(sql) } else { sql.to_string() };
     let cmd = match spec.engine.as_str() {
-        "mysql" => build_mysql_cmd(spec, sql, with_headers)?,
-        "postgres" => build_postgres_cmd(spec, sql, with_headers)?,
+        "mysql" => build_mysql_cmd(spec, sql, with_headers, readonly)?,
+        "postgres" => build_postgres_cmd(spec, sql, with_headers, readonly)?,
         other => return Err(AppError::InvalidInput(format!("Unsupported SQL engine: {other}"))),
     };
     let out = pool.exec_command(server_id, &cmd, timeout_secs).await?;
@@ -814,6 +867,16 @@ pub async fn describe_table(
     }
 }
 
+/// Rows are edited and deleted by one key column, so a composite key must not offer editing:
+/// matching on part of it would hit other rows.
+fn single_primary_key(raw: &str) -> Option<String> {
+    let mut cols = raw.lines().map(str::trim).filter(|l| !l.is_empty() && *l != "NULL");
+    match (cols.next(), cols.next()) {
+        (Some(col), None) => Some(col.to_string()),
+        _ => None,
+    }
+}
+
 pub async fn browse_table(
     pool: &SshPool,
     server_id: &str,
@@ -867,21 +930,20 @@ pub async fn browse_table(
     // Detect Primary Key cheaply
     let pk_sql = if spec.engine == "mysql" {
         format!(
-            "SELECT COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = '{}' AND TABLE_NAME = '{}' AND CONSTRAINT_NAME = 'PRIMARY' LIMIT 1;",
+            "SELECT COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = '{}' AND TABLE_NAME = '{}' AND CONSTRAINT_NAME = 'PRIMARY' LIMIT 2;",
             spec.database.replace('\'', ""),
             safe_tbl.replace('\'', "")
         )
     } else {
         format!(
-            "SELECT kcu.column_name FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage kcu ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = 'public' AND tc.table_name = '{}' LIMIT 1;",
+            "SELECT kcu.column_name FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage kcu ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema AND tc.table_name = kcu.table_name WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = 'public' AND tc.table_name = '{}' LIMIT 2;",
             safe_tbl.replace('\'', "''")
         )
     };
     let primary_key = exec_sql_raw(pool, server_id, spec, &pk_sql, false, 10)
         .await
         .ok()
-        .and_then(|s| s.lines().next().map(|l| l.trim().to_string()))
-        .filter(|s| !s.is_empty() && s != "NULL");
+        .and_then(|s| single_primary_key(&s));
 
     let count_sql = format!("SELECT COUNT(*) FROM {qtbl}{where_clause};");
     let total_count = exec_sql_raw(pool, server_id, spec, &count_sql, false, 15)
@@ -1076,7 +1138,7 @@ pub async fn export_sql_dump(
     };
 
     let wrapped = wrap_docker(spec, &inner)?;
-    let full = format!("{wrapped} > {} 2>&1", shell_quote(&tmp_file));
+    let full = format!("umask 077; {wrapped} > {}", shell_quote(&tmp_file));
     let out = pool.exec_command(server_id, &full, 180).await?;
     if out.exit_code != 0 {
         let _ = pool
@@ -1206,26 +1268,11 @@ pub async fn run_query(
     }
 
     match spec.engine.as_str() {
-        "mysql" => {
+        "mysql" | "postgres" => {
             if readonly_only {
                 validate_readonly_sql(q)?;
             }
-            let stdout = exec_sql_raw(pool, server_id, spec, q, true, 30).await?;
-            let (columns, rows) = parse_tsv_table(&stdout, true);
-            let row_count = rows.len();
-            Ok(DbQueryResult {
-                columns,
-                rows,
-                raw: stdout.chars().take(32_000).collect(),
-                row_count,
-                duration_ms: t0.elapsed().as_millis() as u64,
-            })
-        }
-        "postgres" => {
-            if readonly_only {
-                validate_readonly_sql(q)?;
-            }
-            let stdout = exec_sql_raw(pool, server_id, spec, q, true, 30).await?;
+            let stdout = exec_sql(pool, server_id, spec, q, true, 30, readonly_only).await?;
             let (columns, rows) = parse_tsv_table(&stdout, true);
             let row_count = rows.len();
             Ok(DbQueryResult {
@@ -1291,6 +1338,65 @@ mod tests {
         assert!(validate_readonly_sql("UPDATE users SET role = 'admin'").is_err());
         assert!(validate_readonly_sql("SELECT 1; DROP TABLE users;").is_err());
         assert!(validate_readonly_sql("SELECT * FROM users INTO OUTFILE '/tmp/x'").is_err());
+        for sql in [
+            r"SELECT 1 \! id",
+            r"SELECT 1 \T /tmp/x",
+            "SELECT 'x' INTO DUMPFILE '/tmp/x'",
+            "SELECT * INTO new_table FROM users",
+            "SELECT 1 /*!50000INTO OUTFILE '/tmp/x'*/",
+            "SELECT lo_export(1, '/tmp/x')",
+            "SELECT pg_read_file('/etc/passwd')",
+            "SELECT \"pg_read_file\"('/etc/passwd')",
+            "SELECT U&\"!0070g_read_file\" UESCAPE '!'",
+            "SELECT pg_terminate_backend(1)",
+            "SELECT query_to_xml('x', true, true, '')",
+            "SELECT dblink_exec('x', 'y')",
+            "SELECT 1\ndelimiter zz\nsystem id",
+            "SELECT * FROM ts_stat('SELECT to_tsvector(pg_re'||'ad_file(''/etc/passwd''))')",
+            "SELECT lo_open(1, 131072)",
+        ] {
+            assert!(validate_readonly_sql(sql).is_err(), "should block: {sql}");
+        }
+        assert_eq!(single_line("SELECT 1\r\nsystem id"), "SELECT 1  system id");
+        assert!(validate_readonly_sql("SELECT copy_count, updated_at FROM loans").is_ok());
+        assert!(validate_readonly_sql("SELECT * FROM pg_stat_activity").is_ok());
+    }
+
+    fn spec(engine: &str, database: &str) -> DbConnSpec {
+        DbConnSpec {
+            engine: engine.into(),
+            host: String::new(),
+            port: 0,
+            username: String::new(),
+            password: String::new(),
+            database: database.into(),
+            docker_container: String::new(),
+        }
+    }
+
+    #[test]
+    fn composite_primary_keys_disable_row_editing() {
+        assert_eq!(single_primary_key("id\n").as_deref(), Some("id"));
+        assert_eq!(single_primary_key("order_id\nitem_id\n"), None);
+        assert_eq!(single_primary_key("\n"), None);
+    }
+
+    #[test]
+    fn readonly_sessions_are_enforced_by_the_database_server() {
+        let my = build_mysql_cmd(&spec("mysql", "app"), "SELECT 1", true, true).unwrap();
+        assert!(my.contains("SET SESSION TRANSACTION READ ONLY"));
+        let pg = build_postgres_cmd(&spec("postgres", "app"), "SELECT 1", true, true).unwrap();
+        assert!(pg.starts_with("PGOPTIONS='-c default_transaction_read_only=on' "));
+        let rw = build_mysql_cmd(&spec("mysql", "app"), "SELECT 1", true, false).unwrap();
+        assert!(!rw.contains("READ ONLY"));
+    }
+
+    #[test]
+    fn database_name_cannot_inject_client_options() {
+        assert!(build_mysql_cmd(&spec("mysql", "--tee=/tmp/x"), "SELECT 1", true, true).is_err());
+        let conninfo = "host=evil options='-c default_transaction_read_only=off'";
+        assert!(build_postgres_cmd(&spec("postgres", conninfo), "SELECT 1", true, true).is_err());
+        assert!(build_postgres_cmd(&spec("postgres", "my-app_db"), "SELECT 1", true, true).is_ok());
     }
 
     #[test]
