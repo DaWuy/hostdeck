@@ -1,5 +1,4 @@
-import React, { useEffect, useState } from "react";
-import { getVersion } from "@tauri-apps/api/app";
+import React, { useState } from "react";
 import {
   BookOpen,
   Bug,
@@ -15,15 +14,18 @@ import {
   User,
 } from "lucide-react";
 import { api } from "../../lib/api";
-import { extractErrorMessage } from "../../lib/format";
-import { confirmAndInstallUpdate } from "../../lib/selfUpdate";
+import {
+  checkForUpdate,
+  confirmAndInstallUpdate,
+  useAppVersion,
+  useUpdateState,
+} from "../../lib/selfUpdate";
 import { useAppStore } from "../../stores/appStore";
 import { ProductMark } from "../product-brand/ProductMark";
 
 // my-edition: this build's maintainer and repo; the original author is credited below.
 const AUTHOR_NAME = "DaWuy";
 const REPO_URL = "https://github.com/DaWuy/hostdeck";
-const RELEASES_URL = "https://github.com/DaWuy/hostdeck/releases";
 const ISSUES_URL = "https://github.com/DaWuy/hostdeck/issues/new";
 const GITHUB_AUTHOR_URL = "https://github.com/DaWuy";
 const FACEBOOK_URL = "https://www.facebook.com/dwizdaking";
@@ -31,16 +33,10 @@ const UPSTREAM_AUTHOR = "Thiệu Trung Kiên";
 const UPSTREAM_REPO_URL = "https://github.com/ttkienn/hostdeck";
 
 export const AboutView: React.FC = () => {
-  const { lang, pushToast, askConfirm } = useAppStore();
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const { lang, pushToast, updateInfo } = useAppStore();
+  const { checking, progress } = useUpdateState();
+  const appVersion = useAppVersion();
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [appVersion, setAppVersion] = useState("");
-
-  useEffect(() => {
-    getVersion()
-      .then(setAppVersion)
-      .catch(() => {});
-  }, []);
 
   const openUrl = async (url: string) => {
     try {
@@ -50,32 +46,23 @@ export const AboutView: React.FC = () => {
     }
   };
 
-  // my-edition: check this fork's releases in-app instead of opening the releases page.
-  const handleCheckUpdate = async () => {
-    if (checkingUpdate) return;
-    setCheckingUpdate(true);
-    try {
-      const info = await api.appCheckUpdate();
-      useAppStore.setState({ updateInfo: info });
-      if (!info.hasUpdate) {
-        pushToast(
-          "success",
-          lang === "vi"
-            ? `Bạn đang dùng bản mới nhất (v${info.currentVersion}).`
-            : `You're on the latest version (v${info.currentVersion}).`
-        );
-        return;
-      }
-      await confirmAndInstallUpdate(info, { lang, askConfirm, pushToast });
-    } catch (err) {
-      pushToast(
-        "error",
-        `${lang === "vi" ? "Không kiểm tra được bản cập nhật" : "Update check failed"}: ${extractErrorMessage(err)}`
-      );
-    } finally {
-      setCheckingUpdate(false);
-    }
-  };
+  // my-edition: one button for "check" and, once a newer release is known, "update".
+  const updateLabel = progress
+    ? `${lang === "vi" ? "Đang cập nhật" : "Updating"} ${progress.percent ?? 0}%`
+    : checking
+      ? lang === "vi"
+        ? "Đang kiểm tra..."
+        : "Checking..."
+      : updateInfo?.hasUpdate
+        ? lang === "vi"
+          ? `Cập nhật lên v${updateInfo.latestVersion}`
+          : `Update to v${updateInfo.latestVersion}`
+        : lang === "vi"
+          ? "Kiểm tra cập nhật"
+          : "Check for updates";
+
+  const handleUpdateClick = () =>
+    void (updateInfo?.hasUpdate ? confirmAndInstallUpdate(updateInfo) : checkForUpdate());
 
   const copyText = async (key: string, value: string) => {
     try {
@@ -114,20 +101,6 @@ export const AboutView: React.FC = () => {
       sub: "github.com/DaWuy/hostdeck/issues",
       url: ISSUES_URL,
       icon: Bug,
-    },
-    {
-      key: "releases",
-      title: lang === "vi" ? "Kiểm tra bản cập nhật mới" : "Check for New Releases",
-      sub: checkingUpdate
-        ? lang === "vi"
-          ? "Đang kiểm tra..."
-          : "Checking..."
-        : lang === "vi"
-          ? `Đang dùng v${appVersion} · bấm để kiểm tra`
-          : `On v${appVersion} · click to check`,
-      url: RELEASES_URL,
-      action: handleCheckUpdate,
-      icon: checkingUpdate ? Loader2 : Download,
     },
     {
       key: "docs",
@@ -180,11 +153,24 @@ export const AboutView: React.FC = () => {
             <button
               type="button"
               onClick={() => void openUrl(REPO_URL)}
-              className="np-btn-primary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium"
+              className="np-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium"
             >
               <Github className="size-3.5" />
               <span>GitHub</span>
               <ExternalLink className="size-3" />
+            </button>
+            <button
+              type="button"
+              onClick={handleUpdateClick}
+              disabled={checking || progress !== null}
+              className="np-btn-primary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium disabled:cursor-default disabled:opacity-70"
+            >
+              {checking || progress ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Download className="size-3.5" />
+              )}
+              <span>{updateLabel}</span>
             </button>
           </div>
         </div>
@@ -283,15 +269,11 @@ export const AboutView: React.FC = () => {
                   <button
                     key={item.key}
                     type="button"
-                    onClick={() => void ("action" in item && item.action ? item.action() : openUrl(item.url))}
+                    onClick={() => void openUrl(item.url)}
                     className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg bg-background px-3 py-2.5 text-left transition-colors hover:bg-item-hover"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <Icon
-                        className={`size-4 shrink-0 text-muted ${
-                          item.key === "releases" && checkingUpdate ? "animate-spin" : ""
-                        }`}
-                      />
+                      <Icon className="size-4 shrink-0 text-muted" />
                       <div className="min-w-0">
                         <div className="text-xs font-medium text-foreground">{item.title}</div>
                         <div className="truncate font-mono-code text-[11px] text-muted">

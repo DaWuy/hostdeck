@@ -1,36 +1,129 @@
-// my-edition: shared "ask, then download + install + restart" flow for the in-app updater,
-// used by the status-bar badge and the About page's check button.
+// my-edition: the in-app updater. One shared state for every entry point (status bar,
+// About page), so a check or an install can only run once at a time.
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { getVersion } from "@tauri-apps/api/app";
+import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
 import { extractErrorMessage } from "./format";
 import type { AppUpdateInfo } from "./types";
-import type { ConfirmDialogOptions, ToastItem } from "../stores/appStore";
+import { useAppStore } from "../stores/appStore";
 
-interface Deps {
-  lang: string;
-  askConfirm: (opts: ConfirmDialogOptions) => Promise<boolean>;
-  pushToast: (kind: ToastItem["kind"], message: string) => void;
-  /** Called after the user confirms, before the download starts. */
-  onStart?: () => void;
+export interface UpdateProgress {
+  version: string;
+  phase: "downloading" | "installing";
+  /** 0–100, or null while the size is unknown. */
+  percent: number | null;
+  /** The user sent the progress window to the background. */
+  hidden: boolean;
 }
 
-/** Returns true once installation has started (the app restarts by itself afterwards). */
-export async function confirmAndInstallUpdate(info: AppUpdateInfo, deps: Deps): Promise<boolean> {
-  const vi = deps.lang === "vi";
-  const ok = await deps.askConfirm({
+interface UpdateState {
+  checking: boolean;
+  progress: UpdateProgress | null;
+}
+
+interface UpdateProgressEvent {
+  phase: UpdateProgress["phase"];
+  percent: number | null;
+}
+
+let state: UpdateState = { checking: false, progress: null };
+const listeners = new Set<() => void>();
+
+function patch(next: Partial<UpdateState>) {
+  state = { ...state, ...next };
+  listeners.forEach((fn) => fn());
+}
+
+function subscribe(fn: () => void) {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+}
+
+export const getUpdateState = () => state;
+
+export function useUpdateState(): UpdateState {
+  return useSyncExternalStore(subscribe, getUpdateState);
+}
+
+export function useAppVersion(): string {
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    getVersion()
+      .then(setVersion)
+      .catch(() => {});
+  }, []);
+  return version;
+}
+
+export function hideUpdateProgress() {
+  if (state.progress) patch({ progress: { ...state.progress, hidden: true } });
+}
+
+/** Looks for a newer release, then offers to install it or says there is none. */
+export async function checkForUpdate(): Promise<void> {
+  if (state.checking || state.progress) return;
+  const { lang, pushToast } = useAppStore.getState();
+  const vi = lang === "vi";
+  patch({ checking: true });
+  let info: AppUpdateInfo;
+  try {
+    info = await api.appCheckUpdate();
+  } catch (err) {
+    pushToast(
+      "error",
+      `${vi ? "Không kiểm tra được bản cập nhật" : "Update check failed"}: ${extractErrorMessage(err)}`
+    );
+    return;
+  } finally {
+    patch({ checking: false });
+  }
+  useAppStore.setState({ updateInfo: info });
+  if (info.hasUpdate) {
+    await confirmAndInstallUpdate(info);
+  } else {
+    pushToast(
+      "success",
+      vi
+        ? `Bạn đang dùng bản mới nhất (v${info.currentVersion}).`
+        : `You're on the latest version (v${info.currentVersion}).`
+    );
+  }
+}
+
+/** Asks first, then downloads and installs; the app closes and reopens by itself. */
+export async function confirmAndInstallUpdate(info: AppUpdateInfo): Promise<void> {
+  if (state.progress) return;
+  const { lang, askConfirm, pushToast } = useAppStore.getState();
+  const vi = lang === "vi";
+  const ok = await askConfirm({
     title: vi ? `Cập nhật lên v${info.latestVersion}?` : `Update to v${info.latestVersion}?`,
     message: vi
-      ? "Hostdeck sẽ tải bản mới, cài đè rồi tự mở lại. Các terminal và kết nối SSH đang mở sẽ bị đóng."
-      : "Hostdeck will download the new version, install it and restart. Open terminals and SSH sessions will close.",
+      ? "Hostdeck sẽ tải bản mới, tự cài rồi mở lại. Các terminal và kết nối SSH đang mở sẽ bị đóng."
+      : "Hostdeck will download the new version, install it and reopen. Open terminals and SSH sessions will close.",
     confirmLabel: vi ? "Cập nhật" : "Update",
   });
-  if (!ok) return false;
-  deps.onStart?.();
-  deps.pushToast("info", vi ? "Đang tải bản cập nhật..." : "Downloading update...");
+  if (!ok || state.progress) return;
+
+  patch({
+    progress: { version: info.latestVersion, phase: "downloading", percent: null, hidden: false },
+  });
+  let unlisten: (() => void) | undefined;
   try {
+    unlisten = await listen<UpdateProgressEvent>("update:progress", (ev) => {
+      if (!state.progress) return;
+      const { phase, percent } = ev.payload;
+      // Bring the window back for the install step: the app is about to close.
+      const hidden = phase === "installing" ? false : state.progress.hidden;
+      patch({ progress: { ...state.progress, phase, percent, hidden } });
+    });
     await api.appInstallUpdate();
-    return true;
   } catch (err) {
-    deps.pushToast("error", extractErrorMessage(err));
-    return false;
+    patch({ progress: null });
+    pushToast("error", extractErrorMessage(err));
+  } finally {
+    unlisten?.();
   }
 }

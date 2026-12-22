@@ -8,6 +8,7 @@ import { WindowTitlebar } from "./components/layout/WindowTitlebar";
 import { Sidebar } from "./components/layout/Sidebar";
 import { WorkspaceTabs } from "./components/layout/WorkspaceTabs";
 import { StatusBar } from "./components/layout/StatusBar";
+import { UpdateProgressModal } from "./components/layout/UpdateProgressModal";
 import { CommandPalette } from "./components/layout/CommandPalette";
 import { HostKeyModal } from "./components/common/HostKeyModal";
 import { McpApprovalModal } from "./components/common/McpApprovalModal";
@@ -225,6 +226,7 @@ export const App: React.FC = () => {
       <McpApprovalModal />
       <DeleteServerModal />
       <ConfirmModal />
+      <UpdateProgressModal />
       {serverModalOpen && (
         <ServerFormModal
           initial={editingServer}
