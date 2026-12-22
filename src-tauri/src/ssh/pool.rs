@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use russh::client::{self, AuthResult, Handle};
@@ -11,6 +11,8 @@ use crate::db::Database;
 use crate::error::{AppError, AppResult};
 use crate::models::{ConnectionTestResult, ExecCommandOutput, StoredServerSecrets};
 use crate::vault::decrypt_string;
+
+use super::reconnect::{Health, Reconnector};
 
 #[derive(Debug, Clone)]
 pub enum HostKeyCheckOutcome {
@@ -72,6 +74,7 @@ pub struct ActiveConnection {
     pub handle: Arc<Mutex<Handle<NodePilotClientHandler>>>,
     pub latency_ms: u64,
     pub fingerprint: String,
+    pub(super) health: Arc<Health>, // my-edition: see reconnect.rs
 }
 
 struct PendingConnection {
@@ -79,14 +82,15 @@ struct PendingConnection {
     cancel: watch::Sender<bool>,
 }
 
-struct PoolState {
+pub(super) struct PoolState {
     accepting: bool,
-    conns: HashMap<String, ActiveConnection>,
+    pub(super) conns: HashMap<String, ActiveConnection>,
     pending: HashMap<String, PendingConnection>,
 }
 
 pub struct SshPool {
-    state: Arc<StdMutex<PoolState>>,
+    pub(super) state: Arc<StdMutex<PoolState>>,
+    pub(super) reconnector: OnceLock<Reconnector>, // my-edition
 }
 
 struct PendingGuard {
@@ -110,6 +114,7 @@ impl Default for SshPool {
                 conns: HashMap::new(),
                 pending: HashMap::new(),
             })),
+            reconnector: OnceLock::new(),
         }
     }
 }
@@ -141,7 +146,8 @@ impl SshPool {
         state
             .conns
             .iter()
-            .map(|(k, v)| (k.clone(), Some(v.latency_ms)))
+            // my-edition: no latency while a lost connection is being restored
+            .map(|(k, v)| (k.clone(), (!v.is_lost()).then_some(v.latency_ms)))
             .collect()
     }
 
@@ -149,6 +155,7 @@ impl SshPool {
         &self,
         server_id: &str,
     ) -> AppResult<Arc<Mutex<Handle<NodePilotClientHandler>>>> {
+        self.ensure_live(server_id).await?; // my-edition: reconnect if the session died
         let state = self
             .state
             .lock()
@@ -323,6 +330,7 @@ impl SshPool {
                         handle: Arc::new(Mutex::new(handle)),
                         latency_ms,
                         fingerprint: presented_fp.clone(),
+                        health: Health::new(),
                     },
                 )
             } else {
@@ -330,10 +338,13 @@ impl SshPool {
                     handle: Arc::new(Mutex::new(handle)),
                     latency_ms,
                     fingerprint: presented_fp.clone(),
+                    health: Health::new(),
                 })
             }
         };
-        if let Some(previous) = previous {
+        // my-edition: a lost session is only dropped. Waiting on it could hang, and if it was
+        // merely slow, terminals still open on it keep working.
+        if let Some(previous) = previous.filter(|p| !p.is_lost()) {
             let _ = previous
                 .handle
                 .lock()

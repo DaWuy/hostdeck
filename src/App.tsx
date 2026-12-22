@@ -2,7 +2,7 @@ import React, { useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { Loader2 } from "lucide-react";
 import { useAppStore } from "./stores/appStore";
-import type { AlertEvent } from "./lib/types";
+import type { AlertEvent, SshReconnectEvent } from "./lib/types";
 import { VaultGate } from "./components/vault/VaultGate";
 import { WindowTitlebar } from "./components/layout/WindowTitlebar";
 import { Sidebar } from "./components/layout/Sidebar";
@@ -110,6 +110,7 @@ export const App: React.FC = () => {
     let active = true;
     let unlistenFn: (() => void) | undefined;
     let unlistenSrv: (() => void) | undefined;
+    let unlistenSsh: (() => void) | undefined;
 
     listen<AlertEvent>("alert:triggered", (ev) => {
       if (!active) return;
@@ -132,12 +133,41 @@ export const App: React.FC = () => {
       })
       .catch(() => {});
 
+    // my-edition: lost SSH connections are restored in the background
+    listen<SshReconnectEvent>("ssh:reconnect", (ev) => {
+      if (!active) return;
+      const { name, status } = ev.payload;
+      const vi = lang === "vi";
+      if (status === "restored") {
+        pushToast("success", vi ? `Đã tự kết nối lại ${name}.` : `Reconnected to ${name}.`);
+      } else if (status === "retrying") {
+        pushToast(
+          "warning",
+          vi ? `Mất kết nối ${name}, đang tự kết nối lại...` : `Lost ${name}, reconnecting...`
+        );
+      } else {
+        pushToast(
+          "error",
+          vi
+            ? `Không tự kết nối lại được ${name}. Bấm Kết nối để thử lại.`
+            : `Could not reconnect to ${name}. Click Connect to try again.`
+        );
+      }
+      void refreshServers();
+    })
+      .then((fn) => {
+        if (active) unlistenSsh = fn;
+        else fn();
+      })
+      .catch(() => {});
+
     return () => {
       active = false;
       if (unlistenFn) unlistenFn();
       if (unlistenSrv) unlistenSrv();
+      if (unlistenSsh) unlistenSsh();
     };
-  }, [vault.unlocked, pushToast, refreshServers]);
+  }, [vault.unlocked, pushToast, refreshServers, lang]);
 
   const rootClass = "flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground";
 

@@ -196,6 +196,13 @@ export interface TerminalDataEvent {
   data: string;
 }
 
+/** my-edition: outcome of an automatic SSH reconnect (ssh/reconnect.rs). */
+export interface SshReconnectEvent {
+  serverId: string;
+  name: string;
+  status: "retrying" | "restored" | "failed";
+}
+
 export interface TerminalClosedEvent {
   sessionId: string;
   reason: string;

@@ -11,7 +11,7 @@ pub mod vault;
 use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 use crate::db::Database;
 use crate::mock_vps::DemoVpsManager;
@@ -57,10 +57,20 @@ pub fn run() {
             let mcp_server = McpLocalServer::default();
             mcp_server.set_app_handle(app.handle().clone());
 
+            // my-edition: lost SSH connections come back on their own (ssh/reconnect.rs)
+            let db = Arc::new(db);
+            let vault = Arc::new(VaultState::default());
+            let ssh_pool = Arc::new(SshPool::new_locked());
+            let events = app.handle().clone();
+            ssh_pool.enable_auto_reconnect(Arc::clone(&db), Arc::clone(&vault), move |ev| {
+                let _ = events.emit("ssh:reconnect", ev);
+            });
+            tauri::async_runtime::spawn(ssh::reconnect::supervise(Arc::clone(&ssh_pool)));
+
             app.manage(AppState {
-                db: Arc::new(db),
-                vault: Arc::new(VaultState::default()),
-                ssh_pool: Arc::new(SshPool::new_locked()),
+                db,
+                vault,
+                ssh_pool,
                 terminals: TerminalManager::default(),
                 tunnels: Arc::new(TunnelManager::default()),
                 monitor: Arc::new(MonitorCache::default()),
